@@ -127,161 +127,283 @@
     return rgb.map(v => clamp(lum + (v - lum) * amount, 0, 255));
   }
 
-  // Rebuilds the captured plant: every measured leaf becomes a 3D leaf at its
-  // measured position, direction, length and width. Only the depth is not
-  // in the photo; it is spread so the canopy is deepest in the middle.
-  // Stems are traced through the leaf attachment points down into the pot.
+  const median = values => {
+    const s = [...values].sort((a, b) => a - b);
+    return s.length ? s[s.length >> 1] : 0;
+  };
+
+  // Rebuilds the captured plant as a growing basil. Every measured leaf keeps
+  // its position, direction and length in the photo; only the depth is not in
+  // the photo, so it is spread to give a rounded bush. Stems are grown from the
+  // soil towards the leaf stalks (space colonisation), so they rise, branch and
+  // curve like real shoots and carry each leaf on a short stalk.
   function buildPlant(seed, frame) {
     const {centerX, halfWidth, cp, sp, extent} = frame;
     const rand = seeded(seed), jitter = k => (rand() - .5) * 2 * k;
-    const halfDepth = halfWidth * .85;
+    const halfDepth = halfWidth * .92;
     const tops = leaves.map(l => l.at[1]), low = Math.min(0, ...tops), high = Math.max(...tops);
     const fromCamera = ([right, up, front]) => [right, up * cp + front * sp, -up * sp + front * cp];
-    const toward = fromCamera([0, 0, 1]);
+    const toward = fromCamera([0, 0, 1]), sky = [0, 1, 0];
+    const typical = median(leaves.map(l => l.len)) || .05;
+    const palette = [0, 1, 2].map(k => median(leaves.map(l => l.rgb[k])));
 
-    // A measured patch can hold several leaves (older captures merge dense
-    // foliage). It gets as many basil-shaped leaves as it takes to cover its
-    // measured area; a single measured leaf stays one leaf.
-    const shrink = k => (k > 1 ? .85 : 1);
-    const copiesFor = m => {
-      if (!(m.area > 0 && extent > 0)) return 1;
-      const area = m.area / extent ** 2, one = .62 * m.len * 2 * clamp(m.half, .2 * m.len, .3 * m.len);
-      let best = 1;
-      for (let k = 2; k <= 4; k++) {
-        if (Math.abs(k * shrink(k) ** 2 * one - area) < Math.abs(best * shrink(best) ** 2 * one - area)) best = k;
-      }
-      return best;
+    // A measured patch can hold several overlapping leaves. It gets as many
+    // basil-shaped leaves as it takes to cover its measured area.
+    const leafArea = .27;   // area of a basil leaf in units of its length squared
+    const plan = m => {
+      if (!(m.area > 0 && extent > 0)) return {copies: 1, len: m.len};
+      const area = 1.6 * m.area / extent ** 2;
+      const copies = clamp(Math.round(area / (leafArea * m.len ** 2)), 1, 5);
+      return {copies, len: clamp(Math.sqrt(area / (copies * leafArea)), .62 * m.len, m.len)};
     };
 
-    const blades = [], index = {n: 0};
+    const blades = [];
+    let counter = 0;
     for (const m of leaves) {
-      const copies = copiesFor(m);
+      const {copies, len: shown} = plan(m);
+      // How much of the blade the camera saw: wide outlines face the camera,
+      // narrow ones were seen on edge.
+      const faceOn = clamp(m.half / Math.max(1e-6, .23 * m.len), .25, 1);
       for (let c = 0; c < copies; c++) {
-        const i = index.n++;
-        const spread = copies > 1;
-        const turn = spread ? jitter(.55) : 0;
+        const i = counter++, spread = copies > 1;
+        const turn = spread ? jitter(.6) : jitter(.08);
         const dir = [m.dir[0] * Math.cos(turn) - m.dir[1] * Math.sin(turn), m.dir[0] * Math.sin(turn) + m.dir[1] * Math.cos(turn)];
-        const along = spread ? jitter(.3) * m.len : 0, across = spread ? jitter(.8) * m.half : 0;
+        const along = spread ? jitter(.25) * m.len : 0, across = spread ? jitter(.75) * m.half : 0;
         const at = [m.at[0] + m.dir[0] * along - m.dir[1] * across, m.at[1] + m.dir[1] * along + m.dir[0] * across];
-        const shown = m.len * shrink(copies);
 
         // Depth: deepest in the middle of the canopy, layered front to back.
         const nx = (at[0] - centerX) / halfWidth, ny = 2 * (at[1] - low) / Math.max(.01, high - low) - 1;
-        const shell = Math.sqrt(Math.max(.04, 1 - nx * nx)) * Math.sqrt(Math.max(.15, 1 - .7 * ny * ny));
+        const shell = Math.sqrt(Math.max(.05, 1 - nx * nx)) * Math.sqrt(Math.max(.2, 1 - .6 * ny * ny));
         const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
         const front = halfDepth * shell * layer;
 
-        // The leaf may lean towards or away from the camera; its length in the
-        // photo stays exactly as measured.
-        const lean = Math.tan(jitter(.6));
+        // Leaves lean outwards into depth as they do around a real bush; the
+        // length seen from the capture camera stays as measured.
+        const lean = clamp(1.05 * front / halfDepth + jitter(.35), -1, 1);
         const forward = unit(fromCamera([dir[0], dir[1], lean]));
         const len = shown * Math.hypot(1, lean);
         const centre = fromCamera([at[0], at[1], front]);
-        const node = plus(centre, times(forward, -.66 * len));
-        const leaf = blade(node, {
-          forward, len, rand, facing: toward,
-          side: fromCamera([-dir[1], dir[0], 0]),
-          half: clamp(m.half * (spread ? .85 : 1), .2 * len, .3 * len)
-        });
-
+        const outward = unit([centre[0], 0, centre[2]]);
+        const facing = unit(plus(plus(times(toward, .12 + .38 * faceOn), times(sky, .8)), times(outward, .6)));
         const height = clamp((at[1] - low) / Math.max(.01, high - low), 0, 1);
-        const rgb = richer(m.rgb, 1.3);
-        leaf.rgb = between(between(rgb, [124, 178, 68], .25), [172, 210, 100], .28 * height * height)
-          .map(v => v * (.95 + .1 * rand()));
-        leaf.under = between(leaf.rgb, [188, 204, 168], .4);
-        const outer = Math.hypot(nx, front / halfDepth);
-        leaf.ao = .8 + .2 * clamp(Math.max(outer, .3 + .7 * height), 0, 1);
+        const leaf = blade(plus(centre, times(forward, -.5 * len)), {
+          forward, len, facing, rand, young: .35 * height * height,
+          half: clamp(m.half * (spread ? .8 : 1), .17 * len, .24 * len)
+        });
+        leaf.tint = richer(between(m.rgb, palette, .45), 1.18);
+        leaf.height = height;
         blades.push(leaf);
       }
     }
 
-    // Stems: group attachment points into shoots, each rising from the soil.
-    const count = clamp(Math.round(blades.length / 7), 6, 60);
-    const flat = (a, b) => (a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2;
-    const nodes = blades.map(l => l.petiole[0]);
-    let centres = [nodes.reduce((a, b) => (flat(a, [centerX, 0, 0]) < flat(b, [centerX, 0, 0]) ? a : b))];
-    while (centres.length < count) {
-      const gap = nodes.map(p => Math.min(...centres.map(c => flat(c, p))));
-      const far = Math.max(...gap);
-      if (far < 1e-6) break;
-      centres.push(nodes[gap.indexOf(far)]);
-    }
-    let groups = [];
-    for (let pass = 0; pass < 5; pass++) {
-      groups = centres.map(() => []);
-      blades.forEach(l => {
-        const d = centres.map(c => flat(c, l.petiole[0]));
-        groups[d.indexOf(Math.min(...d))].push(l);
-      });
-      centres = groups.map((g, i) => g.length
-        ? [0, 1, 2].map(k => g.reduce((sum, l) => sum + l.petiole[0][k], 0) / g.length) : centres[i]);
+    const shoots = growStems(blades, {low, high, rand});
+
+    // Young leaf pairs at the tip of every shoot, folded upwards.
+    for (const tip of shoots.tips) {
+      const along = tip.dir, across = unit(cross(along, Math.abs(along[1]) < .95 ? sky : [1, 0, 0]));
+      const other = cross(along, across), base = plus(tip.at, times(along, .006));
+      const spin = rand() * pi;
+      for (let k = 0; k < 4; k++) {
+        const angle = spin + k * pi / 2 + jitter(.2), small = k > 1;
+        const outwards = plus(times(across, Math.cos(angle)), times(other, Math.sin(angle)));
+        const forward = unit(plus(times(along, small ? 1.5 : .8), outwards));
+        const len = typical * (small ? .24 : .4) * (.85 + .3 * rand());
+        const leaf = blade(plus(base, times(forward, .08 * len)), {
+          forward, len, half: .27 * len, rand, young: 1,
+          facing: unit(plus(along, times(outwards, -.6)))
+        });
+        leaf.petiole = [base, between(base, leaf.shape.start, .5), leaf.shape.start];
+        leaf.tint = richer(between(palette, [168, 196, 104], .45), 1.18);
+        leaf.height = 1;
+        blades.push(leaf);
+      }
     }
 
-    const shoots = [];
-    for (const group of groups.filter(g => g.length)) {
-      group.sort((a, b) => a.petiole[0][1] - b.petiole[0][1]);
-      const top = group.at(-1).petiole[0];
-      const mean = [0, 2].map(k => group.reduce((sum, l) => sum + l.petiole[0][k], 0) / group.length);
-      let foot = [mean[0] * .55, -.012, mean[1] * .55];
-      const reach = Math.hypot(foot[0], foot[2]);
-      if (reach > .8 * radius) foot = [foot[0] * .8 * radius / reach, -.012, foot[2] * .8 * radius / reach];
-      // The stem passes the average position of the leaves at each height.
-      const path = [foot];
-      const steps = Math.min(7, group.length);
-      for (let j = 1; j <= steps; j++) {
-        const part = group.slice(Math.floor((j - 1) * group.length / steps), Math.floor(j * group.length / steps));
-        const p = [0, 1, 2].map(k => part.reduce((sum, l) => sum + l.petiole[0][k], 0) / part.length);
-        const prev = path.at(-1);
-        p[1] = Math.max(p[1], prev[1] + .01);
-        path.push(between(prev, p, .9));
+    // Colour and soft shading: tips light and fresh, older leaves deeper green,
+    // leaves inside the bush darker because less light reaches them.
+    const centres = blades.map(l => plus(l.shape.start, times(l.shape.forward, .5 * l.len)));
+    const reach = 2.2 * typical;
+    const cover = centres.map((p, i) => {
+      let sum = 0;
+      for (let j = 0; j < centres.length; j++) {
+        if (j === i) continue;
+        const d = plus(centres[j], times(p, -1)), r2 = dot(d, d);
+        if (r2 > reach * reach) continue;
+        const above = d[1] / Math.sqrt(r2 + 1e-9);
+        sum += (blades[j].len / typical) ** 2 * (.45 + .55 * Math.max(0, above)) * Math.exp(-r2 / (reach * reach * .35));
       }
-      path.push(top[1] > path.at(-1)[1] ? top : plus(path.at(-1), [0, .02, 0]));
-      for (let j = 1; j < path.length; j++) {
-        shoots.push({pts: [path[j - 1], between(path[j - 1], path[j], .5), path[j]],
-          r: mix(.0036, .0016, j / path.length)});
-      }
-      // Each leaf stalk reaches from the stem at its height to the leaf.
-      for (const l of group) {
-        const y = l.petiole[0][1];
-        let best = path[0];
-        for (let j = 1; j < path.length; j++) {
-          const a = path[j - 1], b = path[j];
-          const t = clamp((y - a[1]) / Math.max(1e-6, b[1] - a[1]), 0, 1);
-          const q = between(a, b, t);
-          if (Math.abs(q[1] - y) < Math.abs(best[1] - y)) best = q;
-        }
-        // A leaf far from the stem hangs on its own short stalk (its stem is hidden).
-        const reachOut = Math.hypot(...plus(best, times(l.petiole[1], -1)));
-        l.petiole[0] = reachOut < 1.3 * l.len ? best : plus(l.petiole[1], times(l.shape.forward, -.35 * l.len));
-      }
-    }
-    return {blades, shoots};
+      return sum;
+    });
+    const quiet = median(cover), busy = Math.max(quiet + 1e-6, [...cover].sort((a, b) => a - b)[Math.floor(cover.length * .95)]);
+    blades.forEach((leaf, i) => {
+      const young = leaf.shape.young;
+      leaf.rgb = between(between(leaf.tint, [150, 184, 92], .3 * young), [96, 132, 66], .22 * (1 - leaf.height))
+        .map(v => clamp(v * (.94 + .12 * rand()), 0, 255));
+      leaf.under = between(leaf.rgb, [196, 210, 176], .38);
+      leaf.ao = clamp(1 - .5 * (cover[i] - quiet * .6) / (busy - quiet * .6), .45, 1);
+    });
+    return {blades, shoots: shoots.list};
   }
 
-  // One basil leaf along a given direction: short petiole, ovate blade with a
-  // pointed tip, a slight droop and edges curled down (basil leaves are cupped).
-  // The blade's flat side is turned towards `facing` (the camera at capture).
-  function blade(node, {forward, len, half, side, facing, rand}) {
-    side = unit(plus(side, times(forward, -dot(side, forward))));
-    let up = cross(side, forward);
-    if (dot(up, facing) < 0) [side, up] = [times(side, -1), times(up, -1)];
-    const roll = (rand() - .5) * .7;
+  // Space colonisation: stems start in the soil and repeatedly grow one short
+  // step towards the leaf stalks closest to them, bending upwards and keeping
+  // some of their previous direction. A stalk is reached when a stem passes
+  // close by; the leaf is then hung on that point of the stem.
+  function growStems(blades, {low, high, rand}) {
+    const targets = blades.map(l => l.petiole[0]);
+    const T = targets.length;
+    const step = clamp((high - low) / 48, .006, .02);
+    const near = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+
+    // Where the shoots leave the soil: one per group of leaves, inside the pot.
+    const count = clamp(Math.round(T / 26), 5, 16);
+    let centres = [targets[0]];
+    while (centres.length < Math.min(count, T)) {
+      const gap = targets.map(p => Math.min(...centres.map(c => (p[0] - c[0]) ** 2 + (p[2] - c[2]) ** 2)));
+      centres.push(targets[gap.indexOf(Math.max(...gap))]);
+    }
+    for (let pass = 0; pass < 6; pass++) {
+      const sums = centres.map(() => [0, 0, 0]);
+      targets.forEach(p => {
+        const d = centres.map(c => (p[0] - c[0]) ** 2 + (p[2] - c[2]) ** 2);
+        const s = sums[d.indexOf(Math.min(...d))];
+        s[0] += p[0]; s[1] += p[2]; s[2]++;
+      });
+      centres = centres.map((c, i) => sums[i][2] ? [sums[i][0] / sums[i][2], 0, sums[i][1] / sums[i][2]] : c);
+    }
+    const nodes = centres.map((c, i) => {
+      let x = c[0] * .42 + (rand() - .5) * .08 * radius, z = c[2] * .42 + (rand() - .5) * .08 * radius;
+      const r = Math.hypot(x, z), cap = .72 * radius;
+      if (r > cap) [x, z] = [x * cap / r, z * cap / r];
+      return {p: [x, -.012, z], parent: -1, dir: [0, 1, 0], kids: []};
+    });
+
+    const nearest = new Int32Array(T), best = new Float64Array(T).fill(Infinity), reached = new Int32Array(T).fill(-1);
+    const measure = from => {
+      for (let t = 0; t < T; t++) {
+        if (reached[t] >= 0) continue;
+        for (let n = from; n < nodes.length; n++) {
+          const d = near(nodes[n].p, targets[t]);
+          if (d < best[t]) { best[t] = d; nearest[t] = n; }
+        }
+      }
+    };
+    measure(0);
+    const kill = (2.4 * step) ** 2;
+    for (let round = 0; round < 320; round++) {
+      const pull = new Map();
+      for (let t = 0; t < T; t++) {
+        if (reached[t] >= 0) continue;
+        if (best[t] < kill) { reached[t] = nearest[t]; continue; }
+        const n = nearest[t], v = unit(plus(targets[t], times(nodes[n].p, -1)));
+        const sum = pull.get(n);
+        if (sum) for (let k = 0; k < 3; k++) sum[k] += v[k];
+        else pull.set(n, v.slice());
+      }
+      if (!pull.size) break;
+      const from = nodes.length;
+      for (const [n, sum] of pull) {
+        const node = nodes[n];
+        const dir = unit(plus(plus(unit(sum), times(node.dir, .6)), [0, .25, 0]));
+        const p = plus(node.p, times(dir, step));
+        // Inside the pot the stems stay above the soil.
+        if (Math.hypot(p[0], p[2]) < 1.06 * radius) p[1] = Math.max(p[1], Math.min(node.p[1] + .7 * step, .004));
+        if (node.kids.some(k => near(nodes[k].p, p) < (.35 * step) ** 2)) continue;
+        node.kids.push(nodes.length);
+        nodes.push({p, parent: n, dir: unit(plus(p, times(node.p, -1))), kids: []});
+      }
+      if (nodes.length === from) break;
+      measure(from);
+    }
+    for (let t = 0; t < T; t++) if (reached[t] < 0) reached[t] = nearest[t];
+
+    // Pipe model: a stem is as thick as the foliage it carries.
+    const load = new Float64Array(nodes.length);
+    reached.forEach(n => { load[n] += 1; });
+    for (let n = nodes.length - 1; n >= 0; n--) if (nodes[n].parent >= 0) load[nodes[n].parent] += load[n];
+    const live = n => load[n] > 0;
+    for (const node of nodes) node.kids = node.kids.filter(live);
+
+    // Smooth the stems into flowing curves; the points in the soil stay put.
+    for (let pass = 0; pass < 4; pass++) {
+      const moved = nodes.map((node, n) => {
+        if (node.parent < 0 || node.kids.length !== 1) return node.p;
+        return plus(times(node.p, .5), times(plus(nodes[node.parent].p, nodes[node.kids[0]].p), .25));
+      });
+      nodes.forEach((node, n) => { node.p = moved[n]; });
+    }
+
+    // Hang every leaf on the point of the stem that reached its stalk.
+    blades.forEach((leaf, t) => {
+      const at = nodes[reached[t]].p, start = leaf.shape.start;
+      const gap = Math.sqrt(near(at, start));
+      if (gap > 1.25 * leaf.len) return;   // a leaf whose stem is hidden keeps its own stalk
+      const bend = plus(between(at, start, .5), [0, .18 * gap, 0]);
+      leaf.petiole = [at, bend, start];
+    });
+
+    // Chains of nodes become stems; at a fork the heavier branch continues.
+    const list = [], tips = [];
+    const thickness = n => clamp(.001 + .00062 * Math.sqrt(load[n]), .001, .0058);
+    const walk = (n, chain) => {
+      for (;;) {
+        chain.push(n);
+        const kids = nodes[n].kids.sort((a, b) => load[b] - load[a]);
+        if (!kids.length) break;
+        for (const other of kids.slice(1)) walk(other, [n]);
+        n = kids[0];
+      }
+      if (chain.length > 1) {
+        const radii = chain.map(thickness);
+        list.push({pts: chain.map(k => nodes[k].p), radii, r: radii.reduce((a, b) => a + b, 0) / radii.length});
+        const end = nodes[chain.at(-1)], before = nodes[chain.at(-2)];
+        if (end.p[1] > low + .25 * (high - low)) tips.push({at: end.p, dir: unit(plus(end.p, times(before.p, -1)))});
+      }
+    };
+    nodes.forEach((node, n) => { if (node.parent < 0 && live(n)) walk(n, []); });
+    return {list, tips};
+  }
+
+  // The surface of one leaf. u runs from the base (0) to the tip (1), k across
+  // from one edge (-1) over the midrib (0) to the other edge (1). Basil leaves
+  // are ovate with a pointed tip, folded along the midrib, with edges rolled
+  // slightly down, a gentle arch that droops towards the tip and a little twist.
+  function leafPoint(s, u, k) {
+    const w = s.half * Math.max(0, Math.sin(pi * u ** .62)) ** .9;
+    const across = k * w;
+    const lift = s.fold * Math.abs(across) * (1 - .45 * u) - s.curl * w * k ** 4;
+    const spine = s.arch * s.len * Math.sin(pi * u) - s.droop * s.len * u * u;
+    const ripple = .012 * s.len * Math.sin(u * 11 + k * 2.5 + s.wave) * Math.abs(k);
+    const a = s.twist * u, c = Math.cos(a), sn = Math.sin(a);
+    return plus(s.start, plus(times(s.forward, u * s.len),
+      plus(times(s.side, across * c - lift * sn), times(s.up, spine + across * sn + lift * c + ripple))));
+  }
+
+  // One basil leaf starting at `start` along `forward`; its upper side turns
+  // towards `facing`.
+  function blade(start, {forward, len, half, facing, rand, young = 0}) {
+    let up = plus(facing, times(forward, -dot(facing, forward)));
+    if (Math.hypot(...up) < 1e-3) up = cross(forward, Math.abs(forward[0]) < .9 ? [1, 0, 0] : [0, 0, 1]);
+    up = unit(up);
+    const roll = (rand() - .5) * .5;
+    let side = cross(forward, up);
     [side, up] = [plus(times(side, Math.cos(roll)), times(up, Math.sin(roll))),
       plus(times(up, Math.cos(roll)), times(side, -Math.sin(roll)))];
 
-    const droop = .06 + .14 * rand(), cup = .16 + .12 * rand();
-    const start = plus(node, times(forward, .16 * len));
-    const steps = 12;
-    const ribs = Array.from({length: steps + 1}, (_, j) => {
-      const u = j / steps;
-      const mid = plus(start, plus(times(forward, u * len), times(up, -droop * len * u * u)));
-      const w = half * Math.max(0, Math.sin(pi * u ** .72)) ** 1.1;
-      return [-1, 0, 1].map(k => plus(mid, plus(times(side, k * w), times(up, -cup * w * Math.abs(k)))));
-    });
-
+    const shape = {
+      start, forward, side, up, len, half, young,
+      fold: (.2 + .22 * rand()) * (1 + .8 * young),
+      curl: (.08 + .12 * rand()) * (1 - .6 * young),
+      arch: .04 + .06 * rand(),
+      droop: (.08 + .24 * rand()) * (1 - .7 * young),
+      twist: (rand() - .5) * .7,
+      wave: rand() * 6
+    };
+    const ribs = Array.from({length: 13}, (_, j) => [-1, 0, 1].map(k => leafPoint(shape, j / 12, k)));
+    const node = plus(start, plus(times(forward, -.24 * len), times(up, -.05 * len)));
     return {
-      ribs, len, petiole: [node, start], shape: {start, forward, side, up, len, half, droop, cup},
-      normals: [unit(plus(up, times(side, -cup * 1.6))), unit(plus(up, times(side, cup * 1.6)))]
+      ribs, len, shape, petiole: [node, between(node, start, .5), start],
+      normals: [unit(plus(up, times(side, shape.fold))), unit(plus(up, times(side, -shape.fold)))]
     };
   }
 
@@ -359,12 +481,12 @@
   // Pot shape traced from the capture: tapered body, three grooves, a tall rim
   // band and a saucer. Each entry is [radius, height, light] in rim units.
   function potShapes() {
-    const body = y => mix(.68, .885, (y + .93) / .685);
+    const body = y => mix(.68, .935, (y + .93) / .685);
     const pot = [[body(-.965), -.965, 1]];
     for (const g of [-.47, -.44, -.41]) {
       pot.push([body(g - .012), g - .012, 1], [body(g) - .012, g, .55], [body(g + .012), g + .012, 1.25]);
     }
-    pot.push([.885, -.245, 1], [.975, -.24, .8], [1, 0, 1.08], [.95, 0, 1.35]);
+    pot.push([.935, -.245, 1], [.98, -.24, .8], [1, 0, 1.08], [.95, 0, 1.35]);
     const saucer = [[1.08, -1, 1], [1.17, -.875, 1.05], [1.13, -.87, 1.3], [1.07, -.965, .7], [body(-.965), -.965, .8]];
     return [pot, saucer];
   }
@@ -379,76 +501,123 @@
 
   const VERTEX = `#version 300 es
     in vec3 aPos; in vec3 aNormal; in vec3 aColor; in vec2 aUv; in float aKind; in float aAo;
-    uniform mat4 uView, uLight; uniform float uGrowth;
+    uniform mat4 uView, uLight; uniform float uGrowth; uniform vec3 uSun;
     out vec3 vPos, vNormal, vColor; out vec2 vUv; out float vKind, vAo; out vec4 vLight;
     void main() {
       vec3 p = aKind < 1.5 ? aPos * uGrowth : aPos;   // the plant grows, the pot does not
       vPos = p; vNormal = aNormal; vColor = aColor; vUv = aUv; vKind = aKind; vAo = aAo;
-      vLight = uLight * vec4(p, 1.0);
+      // Shift the shadow lookup off the surface, towards the light (leaves are two-sided).
+      vec3 n = dot(aNormal, uSun) < 0. ? -aNormal : aNormal;
+      vLight = uLight * vec4(p + n * .0025, 1.0);
       gl_Position = uView * vec4(p, 1.0);
     }`;
 
   const FRAGMENT = `#version 300 es
     precision highp float; precision highp sampler2DShadow;
     in vec3 vPos, vNormal, vColor; in vec2 vUv; in float vKind, vAo; in vec4 vLight;
-    uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel;
+    uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel, uRim, uGround;
     out vec4 outColor;
+    const vec2 DISK[12] = vec2[](vec2(-.326,-.406), vec2(-.840,-.074), vec2(-.696,.457), vec2(-.203,.621),
+      vec2(.962,-.195), vec2(.473,-.480), vec2(.519,.767), vec2(.185,-.893), vec2(.507,.064),
+      vec2(.896,.412), vec2(-.322,-.933), vec2(-.792,-.598));
     vec3 linear(vec3 c) { return pow(c, vec3(2.2)); }
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float noise(vec2 p) {
       vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
       return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
     }
-    float shadow() {
+    float shadow(float soft) {
       vec3 c = vLight.xyz / vLight.w * .5 + .5;
       if (c.x < 0. || c.x > 1. || c.y < 0. || c.y > 1. || c.z > 1.) return 1.;
       float s = 0.;
-      for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++)
-        s += texture(uShadow, vec3(c.xy + vec2(x, y) * uTexel, c.z - .003));
-      return s / 25.;
+      for (int i = 0; i < 12; i++) s += texture(uShadow, vec3(c.xy + DISK[i] * uTexel * soft, c.z - .0008));
+      return s / 12.;
     }
+    // The room the plant stands in: a bright wall, a ceiling lamp, a wooden table.
+    vec3 room(vec3 r) {
+      vec3 c = mix(vec3(.26, .17, .10), vec3(.74, .75, .72), smoothstep(-.22, .12, r.y));
+      c = mix(c, vec3(.95, .95, .92), smoothstep(.45, .92, r.y));
+      return c + vec3(2.2, 2.15, 2.) * pow(max(dot(r, normalize(vec3(-.35, .62, .7))), 0.), 24.);
+    }
+    // Basil leaves bulge between their side veins.
+    float quilt(vec2 uv) {
+      float u = uv.x, v = abs(uv.y), t = u * 6.5 - v * 2.4;
+      return sin(fract(t) * 3.14159) * smoothstep(.05, .22, v) * smoothstep(1., .7, v) * smoothstep(.02, .12, u) * smoothstep(1., .85, u);
+    }
+    vec3 aces(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
+
     void main() {
+      if (vKind > 3.5) {
+        if (uGround <= 0.) discard;
+        // The table only receives the plant's shadow and a soft contact shadow.
+        float r = length(vPos.xz);
+        float a = .32 * (1. - shadow(5.)) + .42 * smoothstep(1.55 * uRim, 1.05 * uRim, r);
+        a *= smoothstep(uGround, .55 * uGround, r);
+        outColor = vec4(vec3(.06, .07, .05) * a, a);
+        return;
+      }
       vec3 N = normalize(vNormal), V = normalize(uEye), L = normalize(uSun);
       bool under = dot(N, V) < 0.;
       if (under) N = -N;
-      vec3 base = linear(vColor);
-      float gloss = .1, glow = 0.;
+      vec3 base = linear(vColor) * (vKind < 1.5 ? .78 : 1.);
+      float ao = vAo, sh = shadow(2.5);
+      vec3 colour;
       if (vKind < .5) {
-        // Leaf surface: mottled green, a pale midrib, side veins running to the tip.
         float u = vUv.x, v = abs(vUv.y);
-        base *= .95 + .1 * noise(vUv * vec2(6., 3.) + vColor.rg * 53.);
-        float midrib = smoothstep(.06, .0, v) * (1. - .6 * u);
-        float t = u * 7. - v * 2.3;
-        float side = smoothstep(.45, .5, abs(fract(t) - .5)) * smoothstep(.06, .14, v) * smoothstep(.85, .55, v) * step(.08, u) * step(u, .88);
-        base = mix(base, base * 1.35 + vec3(.012, .02, .0), (under ? .85 : .5) * max(midrib, .55 * side));
-        base *= mix(1., .85, smoothstep(.7, 1., v));
-        if (under) base = mix(base, linear(vec3(.66, .74, .58)), .3);
-        gloss = under ? .04 : .32; glow = 1.;
+        // Fine bumps between the veins, from the surface gradient of the quilt pattern.
+        float detail = 1. - smoothstep(.18, .42, fwidth(vUv.x * 6.5 - abs(vUv.y) * 2.4));
+        float h = quilt(vUv) * detail;
+        vec3 dx = dFdx(vPos), dy = dFdy(vPos), r1 = cross(dy, N), r2 = cross(N, dx);
+        float det = dot(dx, r1);
+        vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+        N = normalize(abs(det) * N - .0009 * grad);
+        // Colour: mottled, pale midrib and veins, slightly darker towards the rim.
+        base *= .93 + .14 * noise(vUv * vec2(7., 3.) + vColor.rg * 61.);
+        float midrib = smoothstep(.07, .0, v) * (1. - .55 * u);
+        float vein = detail * smoothstep(.8, .97, 1. - abs(fract(u * 6.5 - v * 2.4) - .5) * 2.) * smoothstep(.06, .16, v) * smoothstep(.85, .5, v);
+        base = mix(base, base * vec3(1.28, 1.24, 1.05) + .01, max(midrib, .3 * vein) * (under ? .9 : .55));
+        base *= mix(1., .86, smoothstep(.72, 1., v)) * (1. - .12 * h);
+        if (under) base = mix(base, linear(vec3(.62, .69, .55)), .32);
+        float NL = dot(N, L), NV = max(dot(N, V), 0.);
+        vec3 H = normalize(L + V);
+        float fresnel = .04 + .96 * pow(1. - NV, 5.);
+        vec3 sky = mix(vec3(.30, .25, .18), vec3(.62, .66, .64), N.y * .5 + .5);
+        vec3 lit = base * (sky * ao * .9 + vec3(1.05, 1.02, .95) * max(NL, 0.) * sh * 1.55);
+        vec3 through = base * vec3(1.15, 1.3, .55) * max(-NL, 0.) * (.25 + .75 * sh) * .85;
+        float gloss = under ? .05 : 1.;
+        vec3 spec = vec3(1., .99, .95) * (pow(max(dot(N, H), 0.), 70.) * .3 + pow(max(dot(N, H), 0.), 12.) * .03) * sh * gloss;
+        vec3 sheen = room(reflect(-V, N)) * fresnel * .2 * ao * gloss;
+        colour = lit + through + spec + sheen;
       } else if (vKind < 1.5) {
-        base *= .92 + .12 * noise(vPos.xy * 900.);
-        gloss = .12; glow = .5;
+        // Stems: matte green with a soft highlight along them.
+        base *= .9 + .15 * noise(vPos.xy * 700.);
+        float NL = max(dot(N, L), 0.);
+        vec3 sky = mix(vec3(.30, .25, .18), vec3(.62, .66, .64), N.y * .5 + .5);
+        colour = base * (sky * .95 + vec3(1.05, 1.02, .95) * NL * sh * 1.4 + vec3(.25, .3, .1) * max(-dot(N, L), 0.))
+               + vec3(.9) * pow(max(dot(N, normalize(L + V)), 0.), 24.) * .12 * sh;
       } else if (vKind < 2.5) {
-        gloss = .45;
+        // Black plastic pot: little diffuse light, the room reflected in it.
+        float NV = max(dot(N, V), 0.);
+        float fresnel = .045 + .955 * pow(1. - NV, 5.);
+        vec3 r = reflect(-V, N);
+        vec3 env = mix(room(r), vec3(dot(room(r), vec3(.33))), .75);
+        vec3 sky = mix(vec3(.2, .16, .12), vec3(.5, .52, .5), N.y * .5 + .5);
+        colour = base * (sky + max(dot(N, L), 0.) * sh * 1.2) + env * mix(.05, .55, fresnel) * mix(.55, 1., sh)
+               + vec3(1.) * pow(max(dot(N, normalize(L + V)), 0.), 90.) * .5 * sh;
+        colour *= .82 + .18 * ao;
       } else {
-        base *= .55 + .8 * noise(vPos.xz * 260.) * noise(vPos.zx * 61.);
-        gloss = 0.;
+        base *= .5 + .8 * noise(vPos.xz * 260.) * noise(vPos.zx * 61.);
+        colour = base * (.45 + .8 * max(dot(N, L), 0.) * sh);
       }
-      float sh = shadow();
-      float diffuse = max(dot(N, L), 0.) * sh;
-      float through = glow * max(dot(-N, L), 0.) * (.35 + .65 * sh);
-      float spec = pow(max(dot(N, normalize(L + V)), 0.), 70.) * gloss * sh;
-      vec3 sky = mix(vec3(.2, .22, .17), vec3(.56, .6, .55), N.y * .5 + .5);
-      vec3 colour = base * (sky * vAo + vec3(1.08, 1.02, .92) * diffuse * 1.3 + .3 * max(dot(N, V), 0.) * vAo)
-                  + base * vec3(1.2, 1.35, .5) * through * .55 + vec3(1., .98, .92) * spec;
-      float grey = dot(colour, vec3(.3, .59, .11));
-      colour = mix(vec3(grey), colour, 1.25);
-      colour = colour / (1. + .45 * colour);
+      colour = aces(colour * 1.05);
       outColor = vec4(pow(colour, vec3(1. / 2.2)), 1.);
     }`;
 
   const DEPTH_VERTEX = `#version 300 es
     in vec3 aPos; in float aKind; uniform mat4 uLight; uniform float uGrowth;
-    void main() { gl_Position = uLight * vec4(aKind < 1.5 ? aPos * uGrowth : aPos, 1.0); }`;
+    void main() {
+      gl_Position = aKind > 3.5 ? vec4(2., 2., 2., 1.) : uLight * vec4(aKind < 1.5 ? aPos * uGrowth : aPos, 1.0);
+    }`;
   const DEPTH_FRAGMENT = `#version 300 es
     precision mediump float; void main() {}`;
 
@@ -488,7 +657,7 @@
   }
 
   // One interleaved vertex list: position, normal, sRGB colour, uv, kind, ambient.
-  // Kinds: 0 leaf, 1 stem, 2 pot, 3 soil.
+  // Kinds: 0 leaf, 1 stem, 2 pot, 3 soil, 4 table (shadow only).
   function buildMeshes() {
     const data = [], index = [];
     const vertex = (p, n, c, uv, kind, ao) => {
@@ -504,46 +673,41 @@
       }
     };
 
-    // Leaves: a smooth curved blade with a drooping tip, cupped across and a
-    // faint ripple along the edge.
+    // Leaves: the curved, folded blade from leafPoint, darker near the stalk.
     for (const leaf of blades) {
-      const {start, forward, side, up, len, half, droop, cup} = leaf.shape;
-      const rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
-      const point = (u, k) => {
-        const w = half * Math.max(0, Math.sin(pi * u ** .72)) ** 1.1;
-        const ripple = .02 * len * Math.sin(u * 23 + k * 2) * Math.abs(k);
-        return plus(start, plus(times(forward, u * len), plus(times(side, k * w),
-          times(up, -droop * len * u * u - cup * w * k * k * 1.15 + ripple))));
-      };
+      const s = leaf.shape, rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
       grid(rows, cols, (j, i) => {
         const u = j / (rows - 1), k = i / (cols - 1) * 2 - 1, e = .02;
-        const du = plus(point(Math.min(1, u + e), k), times(point(Math.max(0, u - e), k), -1));
-        const dk = plus(point(u, Math.min(1, k + e)), times(point(u, Math.max(-1, k - e)), -1));
-        let n = cross(dk, du);
-        n = Math.hypot(...n) < 1e-9 ? up : unit(n);
-        if (dot(n, up) < 0) n = times(n, -1);
-        vertex(point(u, k), n, rgb, [u, k], 0, leaf.ao);
+        const du = plus(leafPoint(s, Math.min(1, u + e), k), times(leafPoint(s, Math.max(0, u - e), k), -1));
+        const dk = plus(leafPoint(s, u, Math.min(1, k + e)), times(leafPoint(s, u, Math.max(-1, k - e)), -1));
+        let n = cross(du, dk);
+        n = Math.hypot(...n) < 1e-12 ? s.up : unit(n);
+        if (dot(n, s.up) < 0) n = times(n, -1);
+        vertex(leafPoint(s, u, k), n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
       });
     }
 
-    // Stems and leaf stalks: thin round tubes.
-    const tubeMesh = (pts, r0, r1, colour) => {
-      const sides = 6;
+    // Stems and leaf stalks: round tubes that taper with the load they carry.
+    const tubeMesh = (pts, radii, colour, ao = 1) => {
+      const sides = 7;
       grid(pts.length, sides + 1, (j, i) => {
         const a = pts[Math.max(0, j - 1)], b = pts[Math.min(pts.length - 1, j + 1)];
         const along = unit(plus(b, times(a, -1)));
         const across = unit(cross(along, Math.abs(along[1]) < .9 ? [0, 1, 0] : [1, 0, 0]));
         const other = cross(along, across), angle = i / sides * 2 * pi;
         const n = plus(times(across, Math.cos(angle)), times(other, Math.sin(angle)));
-        const r = mix(r0, r1, j / Math.max(1, pts.length - 1));
-        vertex(plus(pts[j], times(n, r)), n, colour, [j / pts.length, i / sides], 1, 1);
+        vertex(plus(pts[j], times(n, radii[j])), n, colour, [j / pts.length, i / sides], 1, ao);
       });
     };
-    for (const shoot of shoots) tubeMesh(shoot.pts, shoot.r, shoot.r * .9, [.53, .64, .35]);
-    for (const leaf of blades) tubeMesh(leaf.petiole, .0012, .0009, [.58, .69, .38]);
+    for (const shoot of shoots) tubeMesh(shoot.pts, shoot.radii || shoot.pts.map(() => shoot.r), [.56, .66, .37]);
+    for (const leaf of blades) {
+      const r = clamp(.022 * leaf.len, .0005, .0013);
+      tubeMesh(leaf.petiole, leaf.petiole.map((_, j, all) => r * (1 - .3 * j / (all.length - 1))),
+        leaf.rgb.map(v => clamp(v / 255 * 1.12, 0, 1)), leaf.ao);
+    }
 
     // Pot, saucer and soil: surfaces of revolution from the traced profile.
-    const sides = 72, potRgb = potColor.map(v => clamp(v / 255, 0, 1));
+    const sides = 96, potRgb = potColor.map(v => clamp(v / 255, 0, 1));
     for (const shape of potShapes()) {
       for (let j = 1; j < shape.length; j++) {
         const [r0, y0] = shape[j - 1], [r1, y1, light] = shape[j];
@@ -553,16 +717,20 @@
         grid(2, sides + 1, (row, i) => {
           const [r, y] = row ? b : a, angle = i / sides * 2 * pi;
           const c = Math.cos(angle), s = Math.sin(angle);
-          vertex([r * c, y, r * s], [slope[0] * c, slope[1], slope[0] * s], tint, [0, 0], 2, 1);
+          vertex([r * c, y, r * s], [slope[0] * c, slope[1], slope[0] * s], tint, [0, 0], 2, clamp(light, .5, 1));
         });
       }
     }
-    const centre = vertex([0, -.012, 0], [0, 1, 0], [.33, .25, .19], [0, 0], 3, 1);
-    for (let i = 0; i <= sides; i++) {
-      const angle = i / sides * 2 * pi;
-      vertex([.94 * radius * Math.cos(angle), -.012, .94 * radius * Math.sin(angle)], [0, 1, 0], [.33, .25, .19], [0, 0], 3, 1);
-      if (i) index.push(centre, centre + i, centre + i + 1);
-    }
+    const disc = (y, r, colour, kind) => {
+      const centre = vertex([0, y, 0], [0, 1, 0], colour, [0, 0], kind, 1);
+      for (let i = 0; i <= sides; i++) {
+        const angle = i / sides * 2 * pi;
+        vertex([r * Math.cos(angle), y, r * Math.sin(angle)], [0, 1, 0], colour, [0, 0], kind, 1);
+        if (i) index.push(centre, centre + i, centre + i + 1);
+      }
+    };
+    disc(-.012, .94 * radius, [.30, .23, .17], 3);
+    disc(-potHeight - .002, 3.2 * radius, [0, 0, 0], 4);
 
     const gl = GL.gl;
     gl.bindVertexArray(GL.vao);
@@ -605,7 +773,7 @@
       return new Float32Array([...cols[0], 0, ...cols[1], 0, ...cols[2], 0, ...o, 1]);
     };
     // Grow light fixed above the plant, slightly to the front left.
-    const sun = unit([-.35, 1, .5]);
+    const sun = unit([-.32, 1, .62]);
     const lightRight = unit(cross([0, 0, 1], sun)), lightUp = cross(sun, lightRight);
     const reach = span * 2.1, centre = [0, midY, 0];
     const light = matrix(p => {
@@ -645,6 +813,8 @@
     gl.uniform3fv(at('uSun'), sun);
     gl.uniform3fv(at('uEye'), [-sy * cp, sp, cy * cp]);
     gl.uniform1f(at('uTexel'), 1 / GL.size);
+    gl.uniform1f(at('uRim'), radius);
+    gl.uniform1f(at('uGround'), pitch >= 0 ? 3.2 * radius : 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, GL.depth);
     gl.uniform1i(at('uShadow'), 0);
