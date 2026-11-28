@@ -730,7 +730,6 @@
       }
     };
     disc(-.012, .94 * radius, [.30, .23, .17], 3);
-    disc(-potHeight - .002, 3.2 * radius, [0, 0, 0], 4);
 
     const gl = GL.gl;
     gl.bindVertexArray(GL.vao);
@@ -885,19 +884,7 @@
       ctx.stroke();
     }
 
-    const floor = project([0, -potHeight, 0]);
-    if (pitch >= 0) {
-      ctx.save();
-      ctx.translate(floor[0], floor[1]);
-      ctx.rotate(roll);
-      ctx.scale(radius * scale * 1.38, radius * scale * Math.max(.07, sp));
-      const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      shadow.addColorStop(0, 'rgba(43,53,40,.26)');
-      shadow.addColorStop(1, 'rgba(43,53,40,0)');
-      ctx.fillStyle = shadow;
-      ctx.fillRect(-1, -1, 2, 2);
-      ctx.restore();
-    } else {
+    if (pitch < 0) {
       const base = Array.from({length: 48}, (_, k) => ring(1.08 * radius, -potHeight, k));
       add(base, () => fill(base, color(potColor, .67)));
     }
