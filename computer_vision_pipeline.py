@@ -2823,6 +2823,54 @@ def run_local_analysis(paths, output_dir, manual=None, independent_images=False,
     return analyse_series(paths, output_dir, manual, independent_images, new_reference, capture_times)
 
 
+def compare_labeled_photos():
+    """Compare the detector with reference masks on the original photos."""
+    folder = PROJECT_DIR / "images_labeled"
+    if not folder.is_dir():
+        return 0
+    photos = folder / "images" if (folder / "images").is_dir() else folder
+    labels = folder / "labels" if (folder / "labels").is_dir() else folder
+    by_stem = {}
+    extensions = {".webp", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+    for photo in photos.iterdir():
+        if photo.is_file() and photo.suffix.lower() in extensions and not photo.stem.endswith("_label"):
+            by_stem.setdefault(photo.stem, []).append(photo)
+
+    overlaps, errors = [], []
+    for path in sorted(labels.glob("*_label.png")):
+        matches = by_stem.get(path.stem.removesuffix("_label"), [])
+        if len(matches) != 1:
+            print(f"{path.name}: expected one matching photo, found {len(matches)}.")
+            continue
+        photo = matches[0]
+        try:
+            image, _ = decode_registered_photo(photo.read_bytes())
+            label = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+            if image is None or label is None or label.shape != image.shape[:2]:
+                raise ValueError("Photo and label must be readable and have the same dimensions.")
+            if not (np.isin(label, (0, 255)).all() or np.isin(label, (0, 1)).all()):
+                raise ValueError("Expected a black-and-white label.")
+            reference = label != 0
+            detected = _automatic_leaf_mask(image) != 0
+            area = int(reference.sum())
+            found = int(detected.sum())
+            intersection = int((reference & detected).sum())
+            union = area + found - intersection
+            iou = 100 * intersection / union if union else 100.0
+            overlaps.append(iou)
+            if area:
+                errors.append(100 * abs(found - area) / area)
+            print(f"{photo.name} | label {area} px | detected {found} px | overlap (IoU) {iou:.2f}%")
+        except (OSError, ValueError, cv2.error) as error:
+            print(f"{photo.name}: label comparison skipped ({error})")
+    if overlaps:
+        summary = f"Label comparison: {len(overlaps)} photos | mean overlap {np.mean(overlaps):.2f}%"
+        if errors:
+            summary += f" | mean absolute area error {np.mean(errors):.2f}%"
+        print(summary)
+    return len(overlaps)
+
+
 def select_input_images(input_path=None):
     """Use the English photo directory, with a fallback during migration."""
     path = Path(input_path or IMAGES_DIR).expanduser().resolve()
@@ -2924,11 +2972,17 @@ def main(argv=None):
             print("Camera sync failed. Continuing with local photos.", flush=True)
         local_path, paths = select_input_images(args.local_path or args.directory_path)
         output_dir = args.output_dir or (local_path.parent.parent if local_path.is_file() else local_path.parent)/"results"
+        labeled_dir = (PROJECT_DIR / "images_labeled").resolve()
+        if local_path == labeled_dir:
+            paths = [p for p in paths if not p.stem.endswith("_label")]
         if not paths:
             print(f"No images found in {local_path}. Existing results were kept.")
-            return 1
+            if (args.local_path or args.directory_path) and local_path != labeled_dir:
+                return 1
+            return 0 if compare_labeled_photos() else 1
         run_local_analysis(paths, output_dir, args.mm_per_px, args.independent_images,
                           args.new_reference, args.capture_times_file)
+        compare_labeled_photos()
     except (OSError, ValueError) as error:
         print(f"Analysis stopped: {error}")
         return 1
