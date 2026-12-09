@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "images_labeled"
+DATA = ROOT / "tests"
 PHOTO_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
 
 

@@ -1,4 +1,4 @@
-"""Generate images_labeled/health_comparison.csv from a fresh BioBox test run.
+"""Generate tests/health_comparison.csv from a fresh BioBox test run.
 
 Place this file beside compare_labels.py and run: python compare_health.py
 The reviewed observations and previous run are embedded for the ten basil photos.
@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "images_labeled"
+DATA = ROOT / "tests"
 PHOTO_TYPES = {".webp", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 

@@ -2823,9 +2823,64 @@ def run_local_analysis(paths, output_dir, manual=None, independent_images=False,
     return analyse_series(paths, output_dir, manual, independent_images, new_reference, capture_times)
 
 
+def compare_health_response(image, label, name):
+    """Test raw and reported scores on controlled colour changes to reviewed leaf pixels."""
+    from health_assessment import assess_health, health_features, health_history
+
+    original = downscale(image)
+    height, width = original.shape[:2]
+    mask = cv2.resize((label != 0).astype(np.uint8) * 255, (width, height),
+                      interpolation=cv2.INTER_NEAREST)
+    leaf_rows, leaf_cols = np.nonzero(mask)
+    if len(leaf_rows) < 120:
+        raise ValueError("Too few reviewed leaf pixels for the health test.")
+
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+
+    def evaluate(candidate, day):
+        features, flags = health_features(candidate, mask, original, mask)
+        row = {"usable": True, "_capture_time": start + timedelta(days=day),
+               "_camera_view_id": name, "_sha256": hashlib.sha256(candidate).hexdigest()}
+        assess_health(row, features, None, allow_structure=False)
+        if features is None:
+            print(f"  {name}, comparison day {day}: {', '.join(flags)}")
+        return row
+
+    def format_scores(values):
+        return " / ".join("n/a" if x is None else f"{x:.2f}" for x in values)
+
+    baseline = evaluate(original.copy(), 0)
+    base_score = baseline.get("health_score_raw")
+    checks = {"unchanged": base_score is not None and math.isclose(base_score, 100, abs_tol=0.01)}
+    hsv = cv2.cvtColor(original, cv2.COLOR_BGR2HSV)
+    for colour, hue, brightness in (("yellow", 28, 1.0), ("brown", 12, 0.60)):
+        rows = [baseline.copy()]
+        # A fixed scan order puts the 10% patch entirely inside the 30% patch.
+        for day, pct in enumerate((10, 30), start=1):
+            count = round(len(leaf_rows) * pct / 100)
+            pixels = (leaf_rows[:count], leaf_cols[:count])
+            patch = hsv[pixels].copy()
+            patch[:, 0] = hue
+            patch[:, 1] = 180
+            patch[:, 2] = np.rint(patch[:, 2] * brightness).astype(np.uint8)
+            candidate = original.copy()
+            candidate[pixels] = cv2.cvtColor(patch[:, None, :], cv2.COLOR_HSV2BGR)[:, 0]
+            rows.append(evaluate(candidate, day))
+
+        health_history(rows, [])
+        raw = [row.get("health_score_raw") for row in rows]
+        reported = [row.get("health_score") for row in rows]
+        for kind, values in (("raw", raw), ("reported", reported)):
+            checks[f"{colour} {kind}"] = (all(v is not None for v in values)
+                                          and values[0] > values[1] > values[2])
+        print(f"{name} | {colour} 0/10/30% | raw {format_scores(raw)} | "
+              f"reported {format_scores(reported)}")
+    return checks
+
+
 def compare_labeled_photos():
     """Compare the detector with reference masks on the original photos."""
-    folder = PROJECT_DIR / "images_labeled"
+    folder = PROJECT_DIR / "tests"
     if not folder.is_dir():
         return 0
     photos = folder / "images" if (folder / "images").is_dir() else folder
@@ -2837,6 +2892,7 @@ def compare_labeled_photos():
             by_stem.setdefault(photo.stem, []).append(photo)
 
     overlaps, errors = [], []
+    health_checks = []
     for path in sorted(labels.glob("*_label.png")):
         matches = by_stem.get(path.stem.removesuffix("_label"), [])
         if len(matches) != 1:
@@ -2863,11 +2919,22 @@ def compare_labeled_photos():
             print(f"{photo.name} | label {area} px | detected {found} px | overlap (IoU) {iou:.2f}%")
         except (OSError, ValueError, cv2.error) as error:
             print(f"{photo.name}: label comparison skipped ({error})")
+            continue
+        try:
+            health_checks.append(compare_health_response(image, label, photo.name))
+        except (ValueError, cv2.error, OSError) as error:
+            health_checks.append({})
+            print(f"{photo.name}: health comparison unavailable ({error})")
     if overlaps:
         summary = f"Label comparison: {len(overlaps)} photos | mean overlap {np.mean(overlaps):.2f}%"
         if errors:
             summary += f" | mean absolute area error {np.mean(errors):.2f}%"
         print(summary)
+    if health_checks:
+        count = len(health_checks)
+        for key in ("unchanged", "yellow raw", "yellow reported", "brown raw", "brown reported"):
+            passed = sum(bool(check.get(key)) for check in health_checks)
+            print(f"Health response | {key}: {passed}/{count} passed")
     return len(overlaps)
 
 
@@ -2972,7 +3039,7 @@ def main(argv=None):
             print("Camera sync failed. Continuing with local photos.", flush=True)
         local_path, paths = select_input_images(args.local_path or args.directory_path)
         output_dir = args.output_dir or (local_path.parent.parent if local_path.is_file() else local_path.parent)/"results"
-        labeled_dir = (PROJECT_DIR / "images_labeled").resolve()
+        labeled_dir = (PROJECT_DIR / "tests").resolve()
         if local_path == labeled_dir:
             paths = [p for p in paths if not p.stem.endswith("_label")]
         if not paths:
