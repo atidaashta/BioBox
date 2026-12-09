@@ -15,10 +15,10 @@ Geprüft wurde, wie die berechneten Gesundheitswerte zu sichtbaren Veränderunge
 
 Die unveränderten Fotos wurden anhand der UTC-Zeit im Namen chronologisch verarbeitet. Der Downloadzusatz `(1)` wurde für die Zuordnung zur vorhandenen `comparison.csv` entfernt. Für M3 wurden keine Referenzmasken gezeichnet und keine Blattfarben künstlich verändert. Die Pipeline verwendet intern ihre automatische Blatterkennung. Die M2-Tabelle enthält Flächenmessungen; die M3-Tabelle verknüpft Sichtbefund und Gesundheitswerte über denselben Dateinamen.
 
-Zum Wiederholen im BioBox-Projekt einen neuen Ausgabeordner verwenden:
+Im Projektordner wird der Fototest gestartet. Das Skript berechnet die Werte neu und schreibt die Vergleichstabelle nach `tests/health_comparison.csv`. Die vorhandenen Sichtbefunde werden den Fotos anhand ihrer Prüfsummen zugeordnet.
 
 ```powershell
-python computer_vision_pipeline.py images_labeled/images --output test-output/m3-fotos/results --new-reference
+python compare_health.py
 ```
 
 Der Rohwert beschreibt die sichtbare Farbänderung zur zugeordneten Referenz. Für den Anzeigewert berücksichtigt das Skript frühere geeignete Aufnahmen derselben Vergleichsgruppe. Sichtbefunde wie hängende Blätter beziehen sich dagegen auf das einzelne Foto. Die Referenzen wurden vom Programm automatisch gewählt und als vorläufig verwendet.
@@ -64,7 +64,26 @@ Alle Daten in der Tabelle beziehen sich auf das Jahr 2025. Ein Strich kennzeichn
 
 Acht Aufnahmen erhielten einen Anzeigewert zwischen 97,6 und 99,8 Punkten. Die Aufnahmen vom 16. und 24. Januar dienten als Referenzen. Am 31. Januar wurden 95,7 Punkte als Rohwert und 97,6 Punkte als Anzeigewert berechnet. Hier passt der Rückgang des Gelb-Teilwerts zu einzelnen sichtbar gelbgrünen Blättern. Am 8. Februar lag der Anzeigewert bei 99,4 Punkten, obwohl an den Rändern mehrere Blätter hängen. Die Serie zeigt damit, welche sichtbaren Merkmale sich im relativen Farbindex wiederfinden und welche zusätzlich im Foto beurteilt werden müssen. Die Daten erlauben keine Angabe einer diagnostischen Trefferquote.
 
-## 5 Dateien
+## 5 Vergleich mit der visuellen Einschätzung
+
+Die KI-Sichteinschätzung wurde nach Kenntnis der BioBox-Ausgaben vergeben. Bewertet wurde die Blattfarbe relativ zur jeweiligen Referenz. 100 Punkte stehen für keine klar erkennbare Verfärbung, 95 für einzelne hellere, gelbliche oder braune Stellen. Die Helligkeit des Gesamtfotos und hängende Blätter allein führten zu keinem Abzug.
+
+| Aufnahme | KI-Sichtwert | BioBox roh | Abstand roh | BioBox Anzeige | Abstand Anzeige |
+|---|---:|---:|---:|---:|---:|
+| 19.01.2025 | 100 | 99,4 | 0,6 | 99,4 | 0,6 |
+| 21.01.2025 | 100 | 99,9 | 0,1 | 99,7 | 0,3 |
+| 26.01.2025 | 100 | 99,8 | 0,2 | 99,8 | 0,2 |
+| 29.01.2025 | 100 | 99,8 | 0,2 | 99,8 | 0,2 |
+| 31.01.2025 | 95 | 95,7 | 0,7 | 97,6 | 2,6 |
+| 03.02.2025 | 95 | 98,9 | 3,9 | 98,9 | 3,9 |
+| 05.02.2025 | 95 | 100,0 | 5,0 | 99,6 | 4,6 |
+| 08.02.2025 | 95 | 99,3 | 4,3 | 99,4 | 4,4 |
+
+Der Abstand ist der Betrag der Differenz zwischen BioBox und Sichtwert. Der mittlere absolute Abstand beträgt beim Rohwert 15,0 / 8 = **1,875 Punkte** (gerundet **1,9**) und beim Anzeigewert 16,8 / 8 = **2,1 Punkte**. Die größte Abweichung beim Rohwert trat am 5. Februar auf (5,0 Punkte).
+
+Die beiden Referenzaufnahmen vom 16. und 24. Januar sind aus der Mittelwertbildung ausgeschlossen. Alle acht Vergleichsfotos zeigen überwiegend grüne Pflanzen. Die Zahlen beschreiben die Übereinstimmung mit dieser nachträglichen Einschätzung. Die diagnostische Genauigkeit wurde damit nicht gemessen.
+
+## 6 Dateien
 
 - [Bildbericht mit Originalfotos und Detailausschnitten](BioBox_M3_Gesundheitsbewertung_Bildbericht.pdf)
-- [CSV mit Sichtbefund und Skriptwerten](../images_labeled/health_comparison.csv)
+- [CSV mit Sichtbefund und Skriptwerten](../tests/health_comparison.csv)
