@@ -111,5 +111,55 @@ def upload_analyzed_images(results_path, images_dir):
     return uploaded_images
 
 
+# Computer-Vision-Ergebnisse automatisch übertragen
+def upload_vision_results(results_path, uploaded_images):
+    with open(results_path, "r", encoding="utf-8") as file:
+        results = json.load(file)
+
+    successful = 0
+    failed = 0
+
+    for result in results:
+        file_name = result["image"]["file_name"]
+
+        if file_name not in uploaded_images:
+            print(f"Keine Bild-ID vorhanden: {file_name}")
+            failed += 1
+            continue
+
+        measurements = result.get("image_measurements")
+
+        if not measurements:
+            print(f"Keine Messwerte vorhanden: {file_name}")
+            failed += 1
+            continue
+
+        image_id = uploaded_images[file_name]
+
+        data = {
+            **measurements,
+            "image_id": image_id
+        }
+
+        try:
+            send_vision_analysis(data)
+
+            print(f"CV-Analyse gespeichert: {file_name} (ID {image_id})")
+            successful += 1
+
+        except requests.RequestException as error:
+            print(f"CV-Übertragung fehlgeschlagen: {file_name}")
+            print(error)
+            failed += 1
+
+    print(f"Erfolgreich: {successful}")
+    print(f"Fehlgeschlagen: {failed}")
+
+    return {
+        "successful": successful,
+        "failed": failed
+    }
+
+
 if __name__ == "__main__":
     print(get_telemetry())
