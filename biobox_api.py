@@ -2,7 +2,7 @@ import requests
 from pathlib import Path
 import mimetypes
  
-BASE_URL = "http://10.4.31.0:5173/api/v1"
+BASE_URL = "http://100.96.182.81:5173/api/v1"
 DEVICE_ID = "biobox-sim-01"
  
  
