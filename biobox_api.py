@@ -175,25 +175,17 @@ def upload_health_references(results_path, uploaded_images):
 
     for result in results:
         analysis = result.get("analysis", {})
-
         reference_file = analysis.get("reference_file")
 
-        # Keine Referenz vorhanden
         if not reference_file:
             continue
 
-        # Bereits übertragene Referenz überspringen
-        if reference_file in uploaded_references:
-            continue
-
-        # Referenzbild in den Ergebnissen suchen
         reference_result = results_by_name.get(reference_file)
 
         if reference_result is None:
             print(f"Referenzergebnis fehlt: {reference_file}")
             continue
 
-        # Prüfsumme der Referenz kontrollieren
         expected_checksum = analysis.get("reference_sha256")
         actual_checksum = reference_result["image"].get("checksum_sha256")
 
@@ -201,7 +193,9 @@ def upload_health_references(results_path, uploaded_images):
             print(f"Referenz-Prüfsumme stimmt nicht überein: {reference_file}")
             continue
 
-        # Datenbank-ID des Referenzbildes ermitteln
+        if reference_file in uploaded_references:
+            continue
+
         if reference_file not in uploaded_images:
             print(f"Referenzbild wurde nicht übertragen: {reference_file}")
             continue
@@ -210,7 +204,6 @@ def upload_health_references(results_path, uploaded_images):
 
         measurements = reference_result.get("image_measurements", {})
 
-        # Referenzwerte aus den tatsächlichen Messwerten übernehmen
         data = {
             "device_id": DEVICE_ID,
             "first_image_id": image_id,
@@ -223,7 +216,6 @@ def upload_health_references(results_path, uploaded_images):
             "ref_brown_pct": measurements.get("brown_fraction_pct")
         }
 
-        # Fehlende Referenzwerte überprüfen
         if any(value is None for value in data.values()):
             print(f"Referenzwerte fehlen: {reference_file}")
             continue
@@ -245,6 +237,105 @@ def upload_health_references(results_path, uploaded_images):
             print(error)
 
     return uploaded_references
+
+
+# Gesundheitsbewertungen automatisch übertragen
+def upload_health_assessments(
+    results_path,
+    uploaded_images,
+    uploaded_references
+):
+    with open(results_path, "r", encoding="utf-8") as file:
+        results = json.load(file)
+
+    results_by_name = {
+        result["image"]["file_name"]: result
+        for result in results
+    }
+
+    successful = 0
+    failed = 0
+
+    for result in results:
+        file_name = result["image"]["file_name"]
+
+        assessment = result.get("health_assessment")
+        analysis = result.get("analysis", {})
+
+        if not assessment:
+            print(f"Gesundheitsbewertung fehlt: {file_name}")
+            failed += 1
+            continue
+
+        if file_name not in uploaded_images:
+            print(f"Bild-ID fehlt: {file_name}")
+            failed += 1
+            continue
+
+        reference_file = analysis.get("reference_file")
+
+        # Referenzbild selbst als Referenz zuordnen
+        if not reference_file and analysis.get("is_reference"):
+            reference_file = file_name
+
+        if reference_file not in uploaded_references:
+            print(f"Gesundheitsreferenz fehlt: {file_name}")
+            failed += 1
+            continue
+
+        # Prüfsumme der Referenz kontrollieren
+        reference_result = results_by_name.get(reference_file)
+
+        expected_checksum = analysis.get("reference_sha256")
+
+        actual_checksum = (
+            reference_result["image"].get("checksum_sha256")
+            if reference_result else None
+        )
+
+        if expected_checksum and expected_checksum != actual_checksum:
+            print(f"Falsche Gesundheitsreferenz: {file_name}")
+            failed += 1
+            continue
+
+        image_id = uploaded_images[file_name]
+        reference_id = uploaded_references[reference_file]
+
+        # Originale Gesundheitsbewertung übernehmen
+        data = assessment.copy()
+
+        data["image_id"] = image_id
+        data["reference_id"] = reference_id
+
+        try:
+            response = send_health_assessment(data)
+
+            print(
+                f"Gesundheitsbewertung gespeichert: {file_name}"
+                f" | Bild-ID: {image_id}"
+                f" | Referenz-ID: {reference_id}"
+                f" | Health Score: {data.get('health_score')}"
+                f" | Assessment-ID: {response['assessment_id']}"
+            )
+
+            successful += 1
+
+        except requests.RequestException as error:
+            print(f"Health-Übertragung fehlgeschlagen: {file_name}")
+            print(error)
+
+            if error.response is not None:
+                print(error.response.text)
+
+            failed += 1
+
+    print(f"Erfolgreich: {successful}")
+    print(f"Fehlgeschlagen: {failed}")
+
+    return {
+        "successful": successful,
+        "failed": failed
+    }
 
 
 if __name__ == "__main__":
