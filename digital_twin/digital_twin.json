@@ -1,7 +1,7 @@
 {
   "version": "0.2.0",
   "series_id": "plant-01",
-  "generated_at": "2026-12-04T07:32:46.106968Z",
+  "generated_at": "2026-12-11T17:14:54.008424Z",
   "pipeline_version": "4.15.0",
   "scope": "visible_leaf_area_pixels",
   "status": "historical_projection_stale_data",
@@ -19,7 +19,7 @@
     "health_status": "provisional_reference",
     "usable": true,
     "quality_flags": "",
-    "age_hours": 15931.545,
+    "age_hours": 16109.247,
     "fresh": false
   },
   "forecast": {

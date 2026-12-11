@@ -2957,102 +2957,230 @@ def select_input_images(input_path=None):
             images.extend(previous_images)
     return path, images
 
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+
     parser.add_argument("directory_path", nargs="?", metavar="IMAGE_OR_DIRECTORY", help="Photo or directory to analyse")
     parser.add_argument("--local", dest="local_path", metavar="PATH", help="Photo or directory to analyse")
     parser.add_argument("--output", dest="output_dir", type=Path, help="Output directory for the image series")
+
     action = parser.add_mutually_exclusive_group()
+
     action.add_argument("--charts", dest="charts", action="store_true", help="Open the existing charts")
-    action.add_argument("--correct-mask", dest="mask_photo", type=Path, metavar="PHOTO",
-                        help="Edit the mask for a source photo")
-    action.add_argument("--scale-image", dest="scale_photo", type=Path, metavar="PHOTO",
-                        help="Set the scale from a photo with a reference length")
-    action.add_argument("--capture-scale", dest="capture_scale", action="store_true",
-                        help="Take a new Pi photo for scale calibration")
-    parser.add_argument("--mask-png", dest="mask_png", type=Path, metavar="PNG",
-                        help="Import a binary PNG mask instead of opening the editor")
-    parser.add_argument("--reference-mm", dest="reference_mm", type=float,
-                        help="Known physical length in millimetres")
-    parser.add_argument("--points", dest="points", type=float, nargs=4,
-                        metavar=("X1", "Y1", "X2", "Y2"), help="Reference endpoints in image pixels")
-    parser.add_argument("--no-browser", dest="no_browser", action="store_true",
-                        help="With --charts, update chart data without opening a browser")
-    parser.add_argument("--independent-images", dest="independent_images", action="store_true",
-                        help="Analyse unrelated photos without treating them as a single series")
-    parser.add_argument("--new-reference", dest="new_reference", action="store_true",
-                        help="Require a suitable reference in the current photos")
-    parser.add_argument("--capture-times", dest="capture_times_file", type=Path,
-                        metavar="CSV", help="Known capture times by file name")
-    parser.add_argument("--mm-per-pixel", dest="mm_per_px", type=float,
-                        default=MANUAL_MM_PER_PIXEL, help="Verified millimetres per pixel")
-    parser.add_argument("--sync", action="store_true",
-                        help="Fetch completed Pi photos before analysing local images")
+    action.add_argument("--correct-mask", dest="mask_photo", type=Path, metavar="PHOTO", help="Edit the mask for a source photo")
+    action.add_argument("--scale-image", dest="scale_photo", type=Path, metavar="PHOTO", help="Set the scale from a photo with a reference length")
+    action.add_argument("--capture-scale", dest="capture_scale", action="store_true", help="Take a new Pi photo for scale calibration")
+
+    parser.add_argument("--mask-png", dest="mask_png", type=Path, metavar="PNG", help="Import a binary PNG mask instead of opening the editor")
+    parser.add_argument("--reference-mm", dest="reference_mm", type=float, help="Known physical length in millimetres")
+    parser.add_argument("--points", dest="points", type=float, nargs=4, metavar=("X1", "Y1", "X2", "Y2"), help="Reference endpoints in image pixels")
+    parser.add_argument("--no-browser", dest="no_browser", action="store_true", help="With --charts, update chart data without opening a browser")
+    parser.add_argument("--independent-images", dest="independent_images", action="store_true", help="Analyse unrelated photos without treating them as a single series")
+    parser.add_argument("--new-reference", dest="new_reference", action="store_true", help="Require a suitable reference in the current photos")
+    parser.add_argument("--capture-times", dest="capture_times_file", type=Path, metavar="CSV", help="Known capture times by file name")
+    parser.add_argument("--mm-per-pixel", dest="mm_per_px", type=float, default=MANUAL_MM_PER_PIXEL, help="Verified millimetres per pixel")
+    parser.add_argument("--sync", action="store_true", help="Fetch completed Pi photos before analysing local images")
+    parser.add_argument("--no-upload", action="store_true", help="Analyse without uploading results to the BioBox API")
+
     args = parser.parse_args(argv)
+
     if args.mask_png and not args.mask_photo:
         parser.error("--mask-png requires --correct-mask PHOTO.")
+
     if args.scale_photo or args.capture_scale:
         if args.reference_mm is None or not math.isfinite(args.reference_mm) or args.reference_mm <= 0:
             parser.error("Provide a positive --reference-mm for scale calibration.")
+
     elif args.reference_mm is not None or args.points is not None:
         parser.error("--reference-mm and --points require --scale-image or --capture-scale.")
+
     if (args.charts or args.mask_photo or args.scale_photo or args.capture_scale) and (
-            args.directory_path or args.local_path or args.capture_times_file or args.independent_images
-            or args.new_reference or args.sync):
+            args.directory_path or args.local_path or args.capture_times_file
+            or args.independent_images or args.new_reference or args.sync):
         parser.error("Run analysis, charts, mask correction, and scale calibration separately.")
+
     if args.sync and (args.directory_path or args.local_path or args.independent_images):
         parser.error("Use --sync without a custom input path or --independent-images.")
+
     if args.charts:
         return open_charts(args.output_dir, args.no_browser)
+
     if args.mask_photo or args.scale_photo or args.capture_scale:
         try:
             photo = args.mask_photo or args.scale_photo
+
             if args.capture_scale:
                 from image_capture import sync_camera_photos, time_from_filename
                 import tarfile
+
                 try:
                     photos = sync_camera_photos(take_new_photo=True)
+
                 except (RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:
                     raise OSError(f"Pi capture failed: {error}") from error
+
                 if not photos:
                     raise ValueError("No photo is available for scale calibration.")
-                photo = max(photos, key=lambda p: (time_from_filename(p.name) or datetime.min.replace(tzinfo=timezone.utc), str(p)))
+
+                photo = max(
+                    photos,
+                    key=lambda p: (
+                        time_from_filename(p.name)
+                        or datetime.min.replace(tzinfo=timezone.utc),
+                        str(p)
+                    )
+                )
+
             photo = photo.expanduser().resolve()
-            output_dir = Path(args.output_dir or photo.parent.parent/"results").expanduser().resolve()
+
+            output_dir = Path(
+                args.output_dir or photo.parent.parent / "results"
+            ).expanduser().resolve()
+
             cv2.setNumThreads(2)
+
             with lock_results(output_dir):
+
                 if args.mask_photo:
-                    file_path = correct_mask(photo, output_dir, args.mask_png)
+                    file_path = correct_mask(
+                        photo,
+                        output_dir,
+                        args.mask_png
+                    )
+
                     if file_path:
                         print(f"Mask correction saved: {file_path}")
+
                 else:
-                    set_ruler_scale(photo, args.reference_mm, output_dir, args.points)
+                    set_ruler_scale(
+                        photo,
+                        args.reference_mm,
+                        output_dir,
+                        args.points
+                    )
+
         except (OSError, ValueError, cv2.error) as error:
             print("Could not save the correction or scale:", error)
             return 1
+
         return 0
-    if args.mm_per_px is not None and (not math.isfinite(args.mm_per_px) or args.mm_per_px <= 0):
+
+    if args.mm_per_px is not None and (
+            not math.isfinite(args.mm_per_px)
+            or args.mm_per_px <= 0):
         parser.error("--mm-per-pixel must be positive and finite.")
+
     try:
         if args.sync and capture_cli(["--sync"]):
-            print("Camera sync failed. Continuing with local photos.", flush=True)
-        local_path, paths = select_input_images(args.local_path or args.directory_path)
-        output_dir = args.output_dir or (local_path.parent.parent if local_path.is_file() else local_path.parent)/"results"
+            print(
+                "Camera sync failed. Continuing with local photos.",
+                flush=True
+            )
+
+        local_path, paths = select_input_images(
+            args.local_path or args.directory_path
+        )
+
+        output_dir = args.output_dir or (
+            local_path.parent.parent
+            if local_path.is_file()
+            else local_path.parent
+        ) / "results"
+
+        output_dir = Path(output_dir).expanduser().resolve()
+
         labeled_dir = (PROJECT_DIR / "tests").resolve()
-        if local_path == labeled_dir:
-            paths = [p for p in paths if not p.stem.endswith("_label")]
+
+        is_test_analysis = (
+            local_path.is_relative_to(labeled_dir)
+            or any(
+                Path(path).resolve().is_relative_to(labeled_dir)
+                for path in paths
+            )
+        )
+
+        if is_test_analysis:
+            paths = [
+                p for p in paths
+                if not p.stem.endswith("_label")
+            ]
+
         if not paths:
             print(f"No images found in {local_path}. Existing results were kept.")
+
             if (args.local_path or args.directory_path) and local_path != labeled_dir:
                 return 1
+
             return 0 if compare_labeled_photos() else 1
-        run_local_analysis(paths, output_dir, args.mm_per_px, args.independent_images,
-                          args.new_reference, args.capture_times_file)
+
+        # Computer Vision und Plant Health berechnen
+        run_local_analysis(
+            paths,
+            output_dir,
+            args.mm_per_px,
+            args.independent_images,
+            args.new_reference,
+            args.capture_times_file
+        )
+
+        # Automatische Datenübertragung zur BioBox API
+        if args.no_upload or is_test_analysis or args.independent_images:
+            print("\nBioBox upload skipped. Analysis results remain stored locally.")
+
+        else:
+            try:
+                from biobox_api import sync_analysis_results
+
+                results_path = output_dir / "results.json"
+
+                images_dir = (
+                    local_path.parent
+                    if local_path.is_file()
+                    else local_path
+                )
+
+                results = json.loads(
+                    results_path.read_text(encoding="utf-8")
+                )
+
+                # Testbilder nicht in die Datenbank übertragen
+                test_files = set()
+
+                if labeled_dir.is_dir():
+                    test_files = {
+                        path.name
+                        for path in labeled_dir.rglob("*")
+                        if path.is_file()
+                    }
+
+                contains_test_results = any(
+                    result["image"]["file_name"] in test_files
+                    for result in results
+                )
+
+                if contains_test_results:
+                    print("\nBioBox upload skipped: results.json contains test image names.")
+
+                else:
+                    success = sync_analysis_results(
+                        results_path,
+                        images_dir
+                    )
+
+                    if not success:
+                        print("\nBioBox upload incomplete. Local analysis results were kept.")
+
+            except Exception as error:
+                print("\nBioBox upload failed:", error)
+                print("Local analysis results were kept.")
+
+        # Bestehende Testvergleiche ausführen
         compare_labeled_photos()
+
     except (OSError, ValueError) as error:
         print(f"Analysis stopped: {error}")
         return 1
+
     return 0
 
 
