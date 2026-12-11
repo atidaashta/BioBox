@@ -161,5 +161,91 @@ def upload_vision_results(results_path, uploaded_images):
     }
 
 
+# Gesundheitsreferenzen automatisch übertragen
+def upload_health_references(results_path, uploaded_images):
+    with open(results_path, "r", encoding="utf-8") as file:
+        results = json.load(file)
+
+    results_by_name = {
+        result["image"]["file_name"]: result
+        for result in results
+    }
+
+    uploaded_references = {}
+
+    for result in results:
+        analysis = result.get("analysis", {})
+
+        reference_file = analysis.get("reference_file")
+
+        # Keine Referenz vorhanden
+        if not reference_file:
+            continue
+
+        # Bereits übertragene Referenz überspringen
+        if reference_file in uploaded_references:
+            continue
+
+        # Referenzbild in den Ergebnissen suchen
+        reference_result = results_by_name.get(reference_file)
+
+        if reference_result is None:
+            print(f"Referenzergebnis fehlt: {reference_file}")
+            continue
+
+        # Prüfsumme der Referenz kontrollieren
+        expected_checksum = analysis.get("reference_sha256")
+        actual_checksum = reference_result["image"].get("checksum_sha256")
+
+        if expected_checksum and expected_checksum != actual_checksum:
+            print(f"Referenz-Prüfsumme stimmt nicht überein: {reference_file}")
+            continue
+
+        # Datenbank-ID des Referenzbildes ermitteln
+        if reference_file not in uploaded_images:
+            print(f"Referenzbild wurde nicht übertragen: {reference_file}")
+            continue
+
+        image_id = uploaded_images[reference_file]
+
+        measurements = reference_result.get("image_measurements", {})
+
+        # Referenzwerte aus den tatsächlichen Messwerten übernehmen
+        data = {
+            "device_id": DEVICE_ID,
+            "first_image_id": image_id,
+            "last_image_id": image_id,
+            "image_count": 1,
+            "ref_greenness_index": measurements.get("greenness_index"),
+            "ref_saturation": measurements.get("mean_saturation"),
+            "ref_hue": measurements.get("mean_hue"),
+            "ref_yellow_pct": measurements.get("yellow_fraction_pct"),
+            "ref_brown_pct": measurements.get("brown_fraction_pct")
+        }
+
+        # Fehlende Referenzwerte überprüfen
+        if any(value is None for value in data.values()):
+            print(f"Referenzwerte fehlen: {reference_file}")
+            continue
+
+        try:
+            response = send_health_reference(data)
+
+            reference_id = response["reference_id"]
+
+            uploaded_references[reference_file] = reference_id
+
+            print(
+                f"Gesundheitsreferenz gespeichert: "
+                f"{reference_file} (Referenz-ID {reference_id})"
+            )
+
+        except requests.RequestException as error:
+            print(f"Referenzübertragung fehlgeschlagen: {reference_file}")
+            print(error)
+
+    return uploaded_references
+
+
 if __name__ == "__main__":
     print(get_telemetry())
