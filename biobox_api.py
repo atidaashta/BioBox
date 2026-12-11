@@ -167,19 +167,51 @@ def upload_vision_results(results_path, uploaded_images):
             print(f"Keine Messwerte vorhanden: {file_name}")
             continue
 
+        analysis = result.get("analysis") or {}
+
+        pixel_measurement = analysis.get("pixel_measurement") or {}
+
         image_id = uploaded_images[file_name]
 
-        data = {
-            **measurements,
-            "image_id": image_id
-        }
+        # Alle vorhandenen Messwerte übernehmen
+        data = measurements.copy()
+
+        data["image_id"] = image_id
+
+        # Zusätzliche verschachtelte Messwerte übernehmen
+        data["leaf_diameter_px"] = analysis.get(
+            "leaf_diameter_px"
+        )
+
+        data["leaf_coverage_pct"] = pixel_measurement.get(
+            "leaf_coverage_pct"
+        )
+
+        data["visible_pixel_change_per_day"] = pixel_measurement.get(
+            "visible_pixel_change_per_day"
+        )
+
+        data["measurement_mode"] = analysis.get(
+            "measurement_mode"
+        )
+
+        data["scale_status"] = analysis.get(
+            "scale_status"
+        )
+
+        data["lens_corrected"] = analysis.get(
+            "lens_corrected"
+        )
 
         try:
-            send_vision_analysis(data)
+            response = send_vision_analysis(data)
 
             print(
-                f"CV-Analyse gespeichert: "
-                f"{file_name} (ID {image_id})"
+                f"CV-Analyse gespeichert: {file_name}"
+                f" | Bild-ID: {image_id}"
+                f" | Pflanzenpixel: {data.get('plant_pixels')}"
+                f" | Blattabdeckung: {data.get('leaf_coverage_pct')}"
+                f" | Analyse-ID: {response['analysis_id']}"
             )
 
             successful += 1
