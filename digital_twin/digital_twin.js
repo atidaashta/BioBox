@@ -24,7 +24,7 @@
   const reset = id('reset-view') || document.createElement('button');
   reset.id = 'reset-view';
   reset.type = 'button';
-  reset.textContent = 'Ansicht zurücksetzen';
+  reset.textContent = 'Reset view';
   reset.style.cssText = 'position:absolute;top:12px;left:12px;z-index:2;padding:8px 10px;border:1px solid #cbd9ce;border-radius:10px;background:#fbfdf9;color:#203328;font:600 13px system-ui;cursor:pointer';
   stage.append(reset);
   reset.hidden = true;
@@ -34,13 +34,15 @@
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
 
+  class ViewerError extends Error {}
+
   function makeModel(record) {
     const cam = record.camera || {}, rim = cam.rim || {};
     const rows = (record.leaves || []).filter(s => pair(s.center) && pair(s.axis) &&
       Math.hypot(...s.axis) > 0 && Number.isFinite(s.length) && s.length > 0 &&
       Array.isArray(s.profile) && s.profile.length >= 3 && s.profile.every(pair));
 
-    if (!rows.length) throw Error('Diese Aufnahme enthält keine auswertbaren Blattkonturen.');
+    if (!rows.length) throw new ViewerError('No usable leaf outlines were found in this capture.');
 
     homePitch = clamp(cam.elevation_deg ?? (record.view === 'top' ? 85 : 0), -90, 90) * rad;
     roll = (cam.roll_deg || 0) * rad;
@@ -978,7 +980,7 @@
     if (tray) tray.hidden = !open;
     canvas.hidden = open;
     toggle?.setAttribute('aria-pressed', String(open));
-    if (id('count-text')) id('count-text').textContent = open ? 'Zur Pflanze' : 'Blätter zählen';
+    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : 'Count leaves';
 
     if (open && list && !list.childElementCount) {
       leaves.forEach((l, i) => {
@@ -1019,8 +1021,8 @@
 
     if (id('day-text')) {
       id('day-text').textContent = day
-        ? (point ? 'Prognose' : 'Szenario') + ' · +' + day + (day === 1 ? ' Tag' : ' Tage')
-        : 'Aufnahme';
+        ? (point ? 'Forecast' : 'Scenario') + ' · +' + day + (day === 1 ? ' day' : ' days')
+        : 'Capture day';
     }
     redraw();
   }
@@ -1080,7 +1082,7 @@
 
   function show(data) {
     viewer = data?.viewer || data;
-    if (!ctx || !viewer?.latest) throw Error('Für diese Aufnahme liegen keine 3D-Daten vor.');
+    if (!ctx || !viewer?.latest) throw new ViewerError('No 3D data is available for this capture.');
     makeModel(viewer.latest);
     GL.dirty = true;
 
@@ -1098,7 +1100,7 @@
       time.hidden = !Number.isFinite(+date);
       if (!time.hidden) {
         time.dateTime = date.toISOString();
-        time.textContent = date.toLocaleString('de-DE', {
+        time.textContent = date.toLocaleString('en-GB', {
           dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin'
         });
       }
@@ -1116,12 +1118,13 @@
   }
 
   const input = id('data-file');
+  id('choose-data')?.addEventListener('click', () => input?.click());
   if (input) input.onchange = async () => {
     if (!input.files[0]) return;
     try {
       show(JSON.parse(await input.files[0].text()));
     } catch (e) {
-      error(e.message);
+      error(e instanceof ViewerError ? e.message : 'Could not read the capture data. Choose a valid BioBox Digital Twin JSON file.');
     }
     input.value = '';
   };
@@ -1131,16 +1134,16 @@
     try {
       if (location.protocol === 'file:') {
         if (!embedded) {
-          throw Error('Die Aufnahme fehlt in dieser HTML-Datei. Bitte die BioBox-Auswertung aktualisieren.');
+          throw new ViewerError('Choose digital_twin.json to open the saved capture.');
         }
         show(JSON.parse(embedded));
       } else {
         const response = await fetch('digital_twin.json', {cache: 'no-store'});
-        if (!response.ok) throw Error('Die Auswertung digital_twin.json fehlt.');
+        if (!response.ok) throw new ViewerError('Could not load digital_twin.json. Choose the file to continue.');
         show(await response.json());
       }
     } catch (e) {
-      error(e.message);
+      error(e instanceof ViewerError ? e.message : 'Could not read the capture data. Choose a valid BioBox Digital Twin JSON file.');
     }
   })();
 })();
