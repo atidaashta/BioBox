@@ -176,3 +176,7 @@ Current-run references and smoothing are rebuilt from the input images. Manual m
 - [`computer_vision_pipeline.py`](../computer_vision_pipeline.py): segmentation, `COLUMNS`, `API_MEASUREMENT_FIELDS`, `API_HEALTH_FIELDS`, result merging, and chart output.
 - [`health_assessment.py`](../health_assessment.py): lighting correction and relative scoring.
 - [`digital_twin.py`](../digital_twin.py): visible leaf geometry and projections.
+
+## Project objectives (13 December 2026)
+
+The mask and time-series validation belongs to [A-M5](m5-algorithm-validation.md); real BioBox measurements belong to [A-M6](m6-real-data-integration.md).

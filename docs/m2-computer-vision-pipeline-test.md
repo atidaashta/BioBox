@@ -48,3 +48,7 @@ Die Pipeline führt den Vergleich automatisch aus. Im Terminal erscheint je Bild
 Jedes Foto hat bei der Mittelwertbildung dasselbe Gewicht. Bei der Aufnahme vom 16. Januar enthält das geprüfte Label 102.726 Blattpixel. BioBox erkennt 113.479 Pixel. Die Überlappung beträgt 90,44 %. Die IoU berücksichtigt auch die Lage der Pixel. Zwei gleich große Masken können deshalb eine geringe Überlappung haben.
 
 Die Ergebnisse gelten für die sichtbare Blattfläche dieser Serie. Aussagen zur Erkennungsqualität aus anderen Kamerawinkeln erfordern weitere Aufnahmen mit separat geprüften Referenzmasken.
+
+## Zuordnung zum erweiterten Zielplan
+
+Dieser dokumentierte Versuch ist Teil von [A-M5 – Algorithmusvalidierung mit Testdaten](m5-algorithm-validation.md). Die Ergebnisse bleiben dem jeweiligen Testlauf zugeordnet. Der Abgleich mit der realen BioBox ist in [A-M6](m6-real-data-integration.md) vorgesehen.

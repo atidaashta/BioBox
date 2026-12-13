@@ -1,89 +1,94 @@
-# BioBox · Gesundheitsbewertung der Basilikumserie
+# BioBox · Prüfung des Pflanzen-Gesundheitsscores
 
 | Feld | Stand |
 |---|---|
 | Meilenstein | A-M3 · Gesundheitsbewertungssystem |
-| Datum der Auswertung | 09.12.2026 |
-| Datensatz | 10 Originalfotos von basil03, 16.01.–08.02.2025 |
-| Software | `computer_vision_pipeline.py` 4.15.0 mit der bereitgestellten `health_assessment.py`, Scoring-Version 5.0.0 |
+| Version | 1.0 |
+| Datum | 09.12.2026 |
+| Software | `computer_vision_pipeline.py` (4.15.0), `health_assessment.py` (5.0.0) |
+| Bezugsdokumente | [M3 · Gesundheitsbewertung](m3-plant-health-assessment.md), [M2 · Prüfung der Blattmasken](m2-computer-vision-pipeline-test.md) |
 
 ## 1 Ziel und Datensatz
 
-Geprüft wurde, wie die berechneten Gesundheitswerte zu sichtbaren Veränderungen an denselben zehn Basilikumfotos aus dem M2-Test passen. Bewertet wurden Blattfarbe, Blattstellung und örtliche Auffälligkeiten. Die Sichtprüfung beschreibt die abgebildeten Merkmale in Worten. Eine unabhängige Messung der tatsächlichen Pflanzengesundheit lag nicht vor.
+Geprüft wurde, ob der Gesundheitsindex sinkt, wenn auf demselben Basilikumfoto ein größerer Teil der sichtbaren Blattfläche gelb oder braun erscheint. Ausgewertet wurden der Rohwert einer Aufnahme (`health_score_raw`) und der zeitlich geglättete Wert für die Anzeige (`health_score`). Beide Werte liegen zwischen 0 und 100 Punkten.
 
-## 2 Durchführung
+Verwendet wurden die zehn Basilikumfotos vom 16. Januar bis zum 8. Februar 2025 und die geprüften Blattmasken aus dem M2-Test. Jede Aufnahme diente als eigene Referenz. Die Masken legten fest, welche Pixel für den Versuch eingefärbt werden durften.
 
-Die unveränderten Fotos wurden anhand der UTC-Zeit im Namen chronologisch verarbeitet. Der Downloadzusatz `(1)` wurde für die Zuordnung zur vorhandenen `comparison.csv` entfernt. Für M3 wurden keine Referenzmasken gezeichnet und keine Blattfarben künstlich verändert. Die Pipeline verwendet intern ihre automatische Blatterkennung. Die M2-Tabelle enthält Flächenmessungen; die M3-Tabelle verknüpft Sichtbefund und Gesundheitswerte über denselben Dateinamen.
+## 2 Vorbereitung und Prüfkriterien
 
-Im Projektordner wird der Fototest gestartet. Das Skript berechnet die Werte neu und schreibt die Vergleichstabelle nach `tests/health_comparison.csv`. Die vorhandenen Sichtbefunde werden den Fotos anhand ihrer Prüfsummen zugeordnet.
+Für jedes Original wurden zwei getrennte Bildfolgen erzeugt, eine für Gelb und eine für Braun. Als erste Vergleichsaufnahme wurde jeweils eine unveränderte Kopie verwendet. Dadurch ließ sich prüfen, welchen Wert der Vergleich zweier identischer Bilder ergibt. Die Referenzaufnahme selbst erhält im normalen Betrieb keinen Messwert.
+
+Anschließend wurden 10 % und danach 30 % der markierten Blattpixel eingefärbt. Die Auswahl erfolgte auf der Arbeitsauflösung zeilenweise von oben nach unten. Die 30-%-Fläche enthielt damit alle zuvor eingefärbten Pixel. Hintergrund, Kameraperspektive und Blattmaske blieben in allen drei Stufen gleich.
+
+| Variante | Änderung im HSV-Farbraum von OpenCV |
+|---|---|
+| Gelb | Farbton auf 28 und Sättigung auf 180 gesetzt. Die Helligkeit jedes Pixels blieb erhalten. |
+| Braun | Farbton auf 12 und Sättigung auf 180 gesetzt. Die Helligkeit jedes Pixels wurde mit 0,60 multipliziert. |
+
+Für jede Bildfolge wurden Zeitabstände von jeweils 24 Stunden simuliert. Jede Folge begann mit einer leeren Messhistorie. Die Prozentangaben beziehen sich auf den Anteil der bearbeiteten Blattpixel.
+
+| Prüfung | Erwartetes Ergebnis je Foto |
+|---|---|
+| Unveränderte Vergleichskopie | Rohwert von 100 Punkten mit einer Toleranz von 0,01 Punkten |
+| Gelbe Verfärbung | Rohwert und Anzeigewert sinken jeweils von 0 % über 10 % auf 30 % |
+| Braune Verfärbung | Rohwert und Anzeigewert sinken jeweils von 0 % über 10 % auf 30 % |
+
+Ein fehlender Wert zählt bei der jeweiligen Prüfung als nicht bestanden.
+
+## 3 Automatischer Vergleich
+
+Die vorhandenen Ordner `images_labeled/images/` und `images_labeled/labels/` aus dem M2-Test werden weiterverwendet. Im Projektordner wird die Pipeline wie gewohnt gestartet:
 
 ```powershell
-python compare_health.py
+python computer_vision_pipeline.py
 ```
 
-Der Rohwert beschreibt die sichtbare Farbänderung zur zugeordneten Referenz. Für den Anzeigewert berücksichtigt das Skript frühere geeignete Aufnahmen derselben Vergleichsgruppe. Sichtbefunde wie hängende Blätter beziehen sich dagegen auf das einzelne Foto. Die Referenzen wurden vom Programm automatisch gewählt und als vorläufig verwendet.
+Der M3-Test verwendet dieselben Funktionen wie die Gesundheitsbewertung der BioBox. `health_features` vergleicht die Blattfarben mit der Referenz. `assess_health` berechnet den Rohwert. `health_history` berücksichtigt die früheren Werte der jeweiligen Folge für den Anzeigewert. Die eingefärbten Kopien werden nur im Arbeitsspeicher verarbeitet.
 
-## 3 Ergebnis pro Aufnahme
+Im Terminal erscheinen pro Originalfoto eine Zeile für Gelb und eine für Braun. Die drei Zahlen hinter `raw` und `reported` entsprechen jeweils 0 %, 10 % und 30 % Verfärbung. Am Ende nennen fünf Zeilen mit `Health response` die Anzahl der bestandenen Prüfungen.
 
-Alle Daten in der Tabelle beziehen sich auf das Jahr 2025. Ein Strich kennzeichnet die Referenzaufnahme einer Gruppe.
+## 4 Ergebnis der zehn Aufnahmen
 
-| Foto | Sichtbefund | Referenz | Rohwert | Anzeigewert |
-|---|---|---|---:|---:|
-| 16.01. | Kompakter, grüner Bestand | 16.01. | – | – |
-| 19.01. | Grüne Triebspitzen bei dunklerem Bild | 16.01. | 99,4 | 99,4 |
-| 21.01. | Höhere Triebe, dichteres Blattwerk | 16.01. | 99,9 | 99,7 |
-| 24.01. | Einzelne Blätter hängen über den Rand | 24.01. | – | – |
-| 26.01. | Helle obere Triebe, einzelnes Randblatt | 24.01. | 99,8 | 99,8 |
-| 29.01. | Grüne Krone bei dunkler Aufnahme | 24.01. | 99,8 | 99,8 |
-| 31.01. | Einzelne gelbgrüne untere Blätter | 24.01. | 95,7 | 97,6 |
-| 03.02. | Untere Blätter stärker nach unten gebogen | 16.01. | 98,9 | 98,9 |
-| 05.02. | Breiter Bestand mit lokalen helleren Stellen | 16.01. | 100,0 | 99,6 |
-| 08.02. | Hängende Blätter an mehreren Randtrieben | 16.01. | 99,3 | 99,4 |
+Bei allen zehn Fotos erreichte die unveränderte Vergleichskopie 100,00 Punkte. Sowohl bei Gelb als auch bei Braun sanken Rohwert und Anzeigewert bei jedem Foto mit jeder Stufe. Alle fünf Prüfkriterien wurden damit bei zehn von zehn Aufnahmen erfüllt.
 
-**16.01.2025 · Kompakter, grüner Bestand.** Die jungen Triebe stehen dicht über dem Topfrand. Die oberen Blätter wirken hellgrün. Eine größere braune Blattfläche ist nicht erkennbar. Die helle Aufnahme legt den Ausgangszustand der ersten Vergleichsgruppe fest. Für das Referenzfoto selbst berechnet BioBox keinen Score.
+| Farbe | Rohwert bei 10 % | Rohwert bei 30 % | Anzeigewert bei 10 % | Anzeigewert bei 30 % |
+|---|---:|---:|---:|---:|
+| Gelb | 88,23 | 54,05 | 96,06 | 70,94 |
+| Braun | 60,86 | 35,84 | 87,08 | 55,98 |
 
-**19.01.2025 · Grüne Triebspitzen bei dunklerem Bild.** Vor der grauen Wand heben sich mehrere aufrechte Triebe ab. Die Blattflächen wirken dunkler als am 16. Januar. Auch Wand und Topf sind dunkler abgebildet. Zur Referenz vom 16. Januar bleibt der Farbindex hoch. Der Helligkeitsunterschied des gesamten Fotos allein reicht für eine Bewertung der Blattfarbe nicht aus.
+Mittelwerte in Punkten auf der Skala von 0 bis 100. In der simulierten Folge fiel der Anzeigewert langsamer als der Rohwert, weil frühere Beobachtungen in die Glättung eingehen.
 
-**21.01.2025 · Höhere Triebe, dichteres Blattwerk.** Links und in der Mitte sind mehrere Blattpaare übereinander sichtbar. Die Spitzen stehen aufrecht. Im unteren Bestand liegen viele Blätter im Schatten. Für den Farbvergleich wurden nur ausreichend vergleichbare Bildbereiche berücksichtigt. Die dort gemessenen Farben liegen nahe an der Referenz.
+### Einzelwerte
 
-**24.01.2025 · Einzelne Blätter hängen über den Rand.** Vorne links reichen mehrere Blätter unter den Topfrand. Das längste zeigt nach unten. Die höheren Triebe stehen aufrecht und tragen überwiegend grüne Blätter. Die Pipeline eröffnete hier eine zweite Vergleichsgruppe. Das Foto dokumentiert die sichtbare Blattstellung, erhält als neue Referenz aber keinen Zahlenwert.
+| Aufnahme (UTC) | Farbe | Rohwert bei 10 % | Rohwert bei 30 % | Anzeigewert bei 10 % | Anzeigewert bei 30 % |
+|---|---|---:|---:|---:|---:|
+| 16.01.2025 | Gelb | 96,24 | 58,42 | 98,22 | 73,54 |
+| 16.01.2025 | Braun | 59,44 | 35,65 | 86,62 | 54,28 |
+| 19.01.2025 | Gelb | 88,27 | 54,76 | 96,13 | 73,13 |
+| 19.01.2025 | Braun | 64,63 | 37,29 | 88,33 | 59,50 |
+| 21.01.2025 | Gelb | 88,09 | 55,30 | 96,07 | 73,39 |
+| 21.01.2025 | Braun | 63,40 | 37,15 | 87,92 | 59,21 |
+| 24.01.2025 | Gelb | 83,12 | 54,68 | 94,43 | 72,21 |
+| 24.01.2025 | Braun | 61,08 | 36,85 | 87,16 | 58,66 |
+| 26.01.2025 | Gelb | 90,77 | 52,02 | 96,95 | 68,93 |
+| 26.01.2025 | Braun | 58,68 | 35,19 | 86,36 | 53,89 |
+| 29.01.2025 | Gelb | 89,03 | 54,07 | 96,38 | 72,87 |
+| 29.01.2025 | Braun | 65,71 | 36,96 | 88,69 | 59,50 |
+| 31.01.2025 | Gelb | 91,49 | 58,41 | 97,19 | 72,99 |
+| 31.01.2025 | Braun | 61,29 | 35,56 | 87,22 | 54,49 |
+| 03.02.2025 | Gelb | 88,09 | 49,41 | 96,07 | 66,93 |
+| 03.02.2025 | Braun | 59,13 | 34,04 | 86,51 | 53,24 |
+| 05.02.2025 | Gelb | 87,83 | 54,30 | 95,98 | 69,92 |
+| 05.02.2025 | Braun | 59,01 | 35,84 | 86,47 | 54,34 |
+| 08.02.2025 | Gelb | 79,39 | 49,14 | 93,20 | 65,51 |
+| 08.02.2025 | Braun | 56,22 | 33,87 | 85,55 | 52,72 |
 
-**26.01.2025 · Helle obere Triebe, einzelnes Randblatt.** Die oberen Blattpaare erscheinen hellgrün vor der hellen Wand. Am rechten Topfrand biegt sich ein einzelnes Blatt nach unten. Der Vergleich mit dem 24. Januar war in ausgewählten Bildbereichen möglich. Die geänderte Helligkeit und die Stellung eines Randblatts sind beim Lesen des hohen Scores zu berücksichtigen.
+### Einordnung
 
-**29.01.2025 · Grüne Krone bei dunkler Aufnahme.** Mehrere hohe Triebe sind an ihren Blattpaaren zu erkennen. Der untere Bestand liegt im Schatten. Das Bild ist insgesamt dunkler als am 26. Januar. Der Teilvergleich mit dem 24. Januar ergibt einen hohen Index. Dunkle Bereiche am Topfrand lassen sich auf dem Foto nur eingeschränkt beurteilen.
+Bei der Aufnahme vom 16. Januar sank der Rohwert bei brauner Verfärbung von 100,00 über 59,44 auf 35,65 Punkte. Der Anzeigewert sank über 86,62 auf 54,28 Punkte. Daran wird sichtbar, wie die zeitliche Glättung frühere Beobachtungen berücksichtigt.
 
-**31.01.2025 · Einzelne gelbgrüne untere Blätter.** Unter den grünen Triebspitzen fallen vorne links und rechts am Topfrand einzelne gelbgrüne Blätter auf. Der größte Teil der sichtbaren Krone erscheint weiterhin grün. Dies ist der niedrigste Rohwert der Serie. Die Teilwerte für Gelb (87,8) und Sättigung (86,9) sinken. Das Skript vermerkt eine noch zu bestätigende Veränderung.
+Der Versuch zeigt, dass der Index unter den festgelegten Bedingungen auf zunehmende sichtbare Verfärbung reagiert. Für eine Aussage zur tatsächlichen Pflanzengesundheit wären unabhängige fachliche Bewertungen der Pflanzen erforderlich.
 
-**03.02.2025 · Untere Blätter stärker nach unten gebogen.** Vorne in der Mitte und rechts reichen mehrere hellere, gebogene Blätter bis an den Topfrand. Im oberen Bestand bleiben aufrechte grüne Triebspitzen erkennbar. Das Skript ordnet das Foto wieder der Referenz vom 16. Januar zu. Der hohe Farbscore kann zusammen mit deutlich gebogenen Einzelblättern auftreten.
+## Zuordnung zum erweiterten Zielplan
 
-**05.02.2025 · Breiter Bestand mit lokalen helleren Stellen.** Die äußeren Triebe reichen seitlich weit über den Topf hinaus. Rechts unten fallen einzelne gelbgrüne Blattflächen mit dunkleren Punkten auf. Der Rohwert erreicht 100,0. Die lokalen Stellen sind im Detailbild sichtbar, während die verglichenen Farbmerkmale des Bestands nahe an der Referenz liegen.
-
-**08.02.2025 · Hängende Blätter an mehreren Randtrieben.** Links und rechts zeigen mehrere äußere Blätter nach unten. Am vorderen rechten Topfrand ist eine kleine bräunliche Stelle sichtbar. Die oberen Triebe sind weiterhin überwiegend grün. Der Anzeigewert bleibt hoch. Die Blattstellung und die kleine Stelle am Rand sind im Foto deutlicher zu erkennen, als der einzelne Zahlenwert vermittelt.
-
-## 4 Einordnung
-
-Acht Aufnahmen erhielten einen Anzeigewert zwischen 97,6 und 99,8 Punkten. Die Aufnahmen vom 16. und 24. Januar dienten als Referenzen. Am 31. Januar wurden 95,7 Punkte als Rohwert und 97,6 Punkte als Anzeigewert berechnet. Hier passt der Rückgang des Gelb-Teilwerts zu einzelnen sichtbar gelbgrünen Blättern. Am 8. Februar lag der Anzeigewert bei 99,4 Punkten, obwohl an den Rändern mehrere Blätter hängen. Die Serie zeigt damit, welche sichtbaren Merkmale sich im relativen Farbindex wiederfinden und welche zusätzlich im Foto beurteilt werden müssen. Die Daten erlauben keine Angabe einer diagnostischen Trefferquote.
-
-## 5 Vergleich mit der visuellen Einschätzung
-
-Die KI-Sichteinschätzung wurde nach Kenntnis der BioBox-Ausgaben vergeben. Bewertet wurde die Blattfarbe relativ zur jeweiligen Referenz. 100 Punkte stehen für keine klar erkennbare Verfärbung, 95 für einzelne hellere, gelbliche oder braune Stellen. Die Helligkeit des Gesamtfotos und hängende Blätter allein führten zu keinem Abzug.
-
-| Aufnahme | KI-Sichtwert | BioBox roh | Abstand roh | BioBox Anzeige | Abstand Anzeige |
-|---|---:|---:|---:|---:|---:|
-| 19.01.2025 | 100 | 99,4 | 0,6 | 99,4 | 0,6 |
-| 21.01.2025 | 100 | 99,9 | 0,1 | 99,7 | 0,3 |
-| 26.01.2025 | 100 | 99,8 | 0,2 | 99,8 | 0,2 |
-| 29.01.2025 | 100 | 99,8 | 0,2 | 99,8 | 0,2 |
-| 31.01.2025 | 95 | 95,7 | 0,7 | 97,6 | 2,6 |
-| 03.02.2025 | 95 | 98,9 | 3,9 | 98,9 | 3,9 |
-| 05.02.2025 | 95 | 100,0 | 5,0 | 99,6 | 4,6 |
-| 08.02.2025 | 95 | 99,3 | 4,3 | 99,4 | 4,4 |
-
-Der Abstand ist der Betrag der Differenz zwischen BioBox und Sichtwert. Der mittlere absolute Abstand beträgt beim Rohwert 15,0 / 8 = **1,875 Punkte** (gerundet **1,9**) und beim Anzeigewert 16,8 / 8 = **2,1 Punkte**. Die größte Abweichung beim Rohwert trat am 5. Februar auf (5,0 Punkte).
-
-Die beiden Referenzaufnahmen vom 16. und 24. Januar sind aus der Mittelwertbildung ausgeschlossen. Alle acht Vergleichsfotos zeigen überwiegend grüne Pflanzen. Die Zahlen beschreiben die Übereinstimmung mit dieser nachträglichen Einschätzung. Die diagnostische Genauigkeit wurde damit nicht gemessen.
-
-## 6 Dateien
-
-- [Bildbericht mit Originalfotos und Detailausschnitten](BioBox_M3_Gesundheitsbewertung_Bildbericht.pdf)
-- [CSV mit Sichtbefund und Skriptwerten](../tests/health_comparison.csv)
+Dieser dokumentierte Versuch ist Teil von [A-M5 – Algorithmusvalidierung mit Testdaten](m5-algorithm-validation.md). Die Ergebnisse bleiben dem jeweiligen Testlauf zugeordnet. Der Abgleich mit der realen BioBox ist in [A-M6](m6-real-data-integration.md) vorgesehen.
