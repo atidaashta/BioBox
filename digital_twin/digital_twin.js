@@ -34,9 +34,31 @@
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
 
+  // Reviewed against the February 8 source photo. Indices refer to its saved contours.
+  const reviewedCapture = "3a04c26554c376fbd28ce0d372d6af01d797e0663bf71136a0427d417421ef81";
+  const reviewedIndices = [
+    0, 1, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 19,
+    20, 22, 23, 26, 28, 29, 31, 32, 33, 35, 36, 37, 40, 44,
+    45, 49, 51, 56, 57, 58, 62, 66, 67, 71, 75, 76, 78, 79,
+    80, 88, 93, 96, 101, 102, 106, 113, 114, 117, 120, 121, 123, 126,
+    128, 129, 130, 138, 140, 143, 150, 153, 155, 159, 163, 169, 171, 185,
+    189, 196, 199, 206, 207, 211, 221, 224, 229, 230, 231, 232, 240, 245,
+    251, 252, 254, 255, 259, 261, 266, 267, 268, 270, 271, 280, 282, 283,
+    293, 296, 298, 310, 314, 326, 327, 328, 340,
+  ];
+  let countLabel, frameImage, showPhoto = false;
+  const photoButton = document.createElement('button');
+  photoButton.type = 'button';
+  photoButton.style.cssText = reset.style.cssText + ';top:auto;bottom:12px';
+  photoButton.hidden = true;
+  stage.append(photoButton);
+
   function makeModel(record) {
     const cam = record.camera || {}, rim = cam.rim || {};
-    const rows = (record.leaves || []).filter(s => pair(s.center) && pair(s.axis) &&
+    const source = Array.isArray(record.leaves) ? record.leaves : [];
+    const reviewed = record.capture_identity === reviewedCapture && source.length === 341;
+    countLabel = reviewed ? 'Reviewed leaves' : record.count_estimated ? 'Leaf candidates' : 'Labelled leaves';
+    const rows = (reviewed ? reviewedIndices.map(i => source[i]) : source).filter(s => pair(s.center) && pair(s.axis) &&
       Math.hypot(...s.axis) > 0 && Number.isFinite(s.length) && s.length > 0 &&
       Array.isArray(s.profile) && s.profile.length >= 3 && s.profile.every(pair));
 
@@ -64,24 +86,34 @@
     const halfWidth = Math.max(.025, width / 2);
     const centerX = (Math.min(...xs) + Math.max(...xs)) / 2 - origin[0];
 
-    // Image regions provide the measurements used to build the model leaves.
-    const regions = rows.map(s => {
-      const len = s.length, axisNorm = Math.hypot(...s.axis);
-      const [ax, ay] = s.axis.map(v => v / axisNorm);
-      const [px, py] = level(s.center), [dx, dy] = level([ax, ay]);
-      const half = Math.max(...s.profile.map(([lo, hi]) => hi - lo)) / 2;
-      return {
-        len, half, area: s.visible_pixels || 0,
-        at: [px - origin[0], origin[1] - py], dir: [dx, -dy],
-        rgb: s.rgb?.length === 3 ? s.rgb : [76, 119, 54]
+    // Anchor each surface to its own measured centre, axis and cross-sections.
+    // Only depth and stem paths have to be inferred from this camera view.
+    const fromView = (right, up, front) => [right, up * cp + front * sp, -up * sp + front * cp];
+    const rand = seeded(record.capture_identity || record.file_name || 'basil');
+    blades = rows.map((row, i) => {
+      const [x, y] = level(row.center);
+      const axis = unit(level(row.axis));
+      const right = x - origin[0], up = origin[1] - y;
+      const edge = clamp((right - centerX) / halfWidth, -1, 1);
+      const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
+      const depth = halfWidth * .72 * Math.sqrt(1 - edge * edge) * layer;
+      const shape = {
+        center: fromView(right, up, depth),
+        along: fromView(axis[0], -axis[1], .28 * layer),
+        across: fromView(-axis[1], -axis[0], 0),
+        up: fromView(0, 0, 1),
+        profile: row.profile, len: row.length
       };
+      const ribs = row.profile.map((_, j) =>
+        [-1, 0, 1].map(k => leafPoint(shape, j / (row.profile.length - 1), k)));
+      shape.start = ribs[0][1];
+      const node = plus(shape.start, times(shape.along, -.16 * row.length));
+      const rgb = row.rgb?.length === 3 ? row.rgb : [76, 119, 54];
+      return {shape, ribs, len: row.length, rgb, under: between(rgb, [182, 198, 155], .22),
+        ao: 1, normals: [shape.up, shape.up], source: row,
+        petiole: [node, between(node, shape.start, .5), shape.start]};
     });
-
-    const canopy = record.canopy || {};
-    const extent = Math.max(canopy.width_px || 0, canopy.height_px || 0);
-    const grown = buildPlant(record.capture_identity || record.file_name || 'basil', regions, {centerX, halfWidth, cp, sp, extent});
-    blades = grown.blades;
-    shoots = grown.shoots;
+    shoots = growStems(blades, {low: origin[1] - low, high: origin[1] - high, rand});
 
     const points = blades.flatMap(l => l.ribs.flat()).concat(shoots.flatMap(s => s.pts));
     const bottom = Math.min(-potHeight, ...points.map(p => p[1]));
@@ -101,130 +133,6 @@
       t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
-  }
-
-  // Cartoon colours: a little more saturated than the photo, never grey.
-  function richer(rgb, amount = 1.35) {
-    const lum = .3 * rgb[0] + .59 * rgb[1] + .11 * rgb[2];
-    return rgb.map(v => clamp(lum + (v - lum) * amount, 0, 255));
-  }
-
-  const median = values => {
-    const s = [...values].sort((a, b) => a - b);
-    return s.length ? s[s.length >> 1] : 0;
-  };
-
-  // Rebuilds the captured plant as a growing basil. Every measured leaf keeps
-  // its position, direction and length in the photo; only the depth is not in
-  // the photo, so it is spread to give a rounded bush. Stems are grown from the
-  // soil towards the leaf stalks (space colonisation), so they rise, branch and
-  // curve like real shoots and carry each leaf on a short stalk.
-  function buildPlant(seed, regions, frame) {
-    const {centerX, halfWidth, cp, sp, extent} = frame;
-    const rand = seeded(seed), jitter = k => (rand() - .5) * 2 * k;
-    const halfDepth = halfWidth * .92;
-    const tops = regions.map(l => l.at[1]), low = Math.min(0, ...tops), high = Math.max(...tops);
-    const fromCamera = ([right, up, front]) => [right, up * cp + front * sp, -up * sp + front * cp];
-    const toward = fromCamera([0, 0, 1]), sky = [0, 1, 0];
-    const typical = median(regions.map(l => l.len)) || .05;
-    const palette = [0, 1, 2].map(k => median(regions.map(l => l.rgb[k])));
-
-    // A measured patch can hold several overlapping leaves. It gets as many
-    // basil-shaped leaves as it takes to cover its measured area.
-    const leafArea = .27;   // area of a basil leaf in units of its length squared
-    const plan = m => {
-      if (!(m.area > 0 && extent > 0)) return {copies: 1, len: m.len};
-      const area = 1.6 * m.area / extent ** 2;
-      const copies = clamp(Math.round(area / (leafArea * m.len ** 2)), 1, 5);
-      return {copies, len: clamp(Math.sqrt(area / (copies * leafArea)), .62 * m.len, m.len)};
-    };
-
-    const blades = [];
-    let counter = 0;
-    for (const m of regions) {
-      const {copies, len: shown} = plan(m);
-      // How much of the blade the camera saw: wide outlines face the camera,
-      // narrow ones were seen on edge.
-      const faceOn = clamp(m.half / Math.max(1e-6, .23 * m.len), .25, 1);
-      for (let c = 0; c < copies; c++) {
-        const i = counter++, spread = copies > 1;
-        const turn = spread ? jitter(.6) : jitter(.08);
-        const dir = [m.dir[0] * Math.cos(turn) - m.dir[1] * Math.sin(turn), m.dir[0] * Math.sin(turn) + m.dir[1] * Math.cos(turn)];
-        const along = spread ? jitter(.25) * m.len : 0, across = spread ? jitter(.75) * m.half : 0;
-        const at = [m.at[0] + m.dir[0] * along - m.dir[1] * across, m.at[1] + m.dir[1] * along + m.dir[0] * across];
-
-        // Depth: deepest in the middle of the canopy, layered front to back.
-        const nx = (at[0] - centerX) / halfWidth, ny = 2 * (at[1] - low) / Math.max(.01, high - low) - 1;
-        const shell = Math.sqrt(Math.max(.05, 1 - nx * nx)) * Math.sqrt(Math.max(.2, 1 - .6 * ny * ny));
-        const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
-        const front = halfDepth * shell * layer;
-
-        // Leaves lean outwards into depth as they do around a real bush; the
-        // length seen from the capture camera stays as measured.
-        const lean = clamp(1.05 * front / halfDepth + jitter(.35), -1, 1);
-        const forward = unit(fromCamera([dir[0], dir[1], lean]));
-        const len = shown * Math.hypot(1, lean);
-        const centre = fromCamera([at[0], at[1], front]);
-        const outward = unit([centre[0], 0, centre[2]]);
-        const facing = unit(plus(plus(times(toward, .12 + .38 * faceOn), times(sky, .8)), times(outward, .6)));
-        const height = clamp((at[1] - low) / Math.max(.01, high - low), 0, 1);
-        const leaf = blade(plus(centre, times(forward, -.5 * len)), {
-          forward, len, facing, rand, young: .35 * height * height,
-          half: clamp(m.half * (spread ? .8 : 1), .17 * len, .24 * len)
-        });
-        leaf.tint = richer(between(m.rgb, palette, .45), 1.18);
-        leaf.height = height;
-        blades.push(leaf);
-      }
-    }
-
-    const shoots = growStems(blades, {low, high, rand});
-
-    // Young leaf pairs at the tip of every shoot, folded upwards.
-    for (const tip of shoots.tips) {
-      const along = tip.dir, across = unit(cross(along, Math.abs(along[1]) < .95 ? sky : [1, 0, 0]));
-      const other = cross(along, across), base = plus(tip.at, times(along, .006));
-      const spin = rand() * pi;
-      for (let k = 0; k < 4; k++) {
-        const angle = spin + k * pi / 2 + jitter(.2), small = k > 1;
-        const outwards = plus(times(across, Math.cos(angle)), times(other, Math.sin(angle)));
-        const forward = unit(plus(times(along, small ? 1.5 : .8), outwards));
-        const len = typical * (small ? .24 : .4) * (.85 + .3 * rand());
-        const leaf = blade(plus(base, times(forward, .08 * len)), {
-          forward, len, half: .27 * len, rand, young: 1,
-          facing: unit(plus(along, times(outwards, -.6)))
-        });
-        leaf.petiole = [base, between(base, leaf.shape.start, .5), leaf.shape.start];
-        leaf.tint = richer(between(palette, [168, 196, 104], .45), 1.18);
-        leaf.height = 1;
-        blades.push(leaf);
-      }
-    }
-
-    // Colour and soft shading: tips light and fresh, older leaves deeper green,
-    // leaves inside the bush darker because less light reaches them.
-    const centres = blades.map(l => plus(l.shape.start, times(l.shape.forward, .5 * l.len)));
-    const reach = 2.2 * typical;
-    const cover = centres.map((p, i) => {
-      let sum = 0;
-      for (let j = 0; j < centres.length; j++) {
-        if (j === i) continue;
-        const d = plus(centres[j], times(p, -1)), r2 = dot(d, d);
-        if (r2 > reach * reach) continue;
-        const above = d[1] / Math.sqrt(r2 + 1e-9);
-        sum += (blades[j].len / typical) ** 2 * (.45 + .55 * Math.max(0, above)) * Math.exp(-r2 / (reach * reach * .35));
-      }
-      return sum;
-    });
-    const quiet = median(cover), busy = Math.max(quiet + 1e-6, [...cover].sort((a, b) => a - b)[Math.floor(cover.length * .95)]);
-    blades.forEach((leaf, i) => {
-      const young = leaf.shape.young;
-      leaf.rgb = between(between(leaf.tint, [150, 184, 92], .3 * young), [96, 132, 66], .22 * (1 - leaf.height))
-        .map(v => clamp(v * (.94 + .12 * rand()), 0, 255));
-      leaf.under = between(leaf.rgb, [196, 210, 176], .38);
-      leaf.ao = clamp(1 - .5 * (cover[i] - quiet * .6) / (busy - quiet * .6), .45, 1);
-    });
-    return {blades, shoots: shoots.list};
   }
 
   // Space colonisation: stems start in the soil and repeatedly grow one short
@@ -325,7 +233,7 @@
     });
 
     // Chains of nodes become stems; at a fork the heavier branch continues.
-    const list = [], tips = [];
+    const list = [];
     const thickness = n => clamp(.001 + .00062 * Math.sqrt(load[n]), .001, .0058);
     const walk = (n, chain) => {
       for (;;) {
@@ -338,55 +246,21 @@
       if (chain.length > 1) {
         const radii = chain.map(thickness);
         list.push({pts: chain.map(k => nodes[k].p), radii, r: radii.reduce((a, b) => a + b, 0) / radii.length});
-        const end = nodes[chain.at(-1)], before = nodes[chain.at(-2)];
-        if (end.p[1] > low + .25 * (high - low)) tips.push({at: end.p, dir: unit(plus(end.p, times(before.p, -1)))});
       }
     };
     nodes.forEach((node, n) => { if (node.parent < 0 && live(n)) walk(n, []); });
-    return {list, tips};
+    return list;
   }
 
-  // The surface of one leaf. u runs from the base (0) to the tip (1), k across
-  // from one edge (-1) over the midrib (0) to the other edge (1). Basil leaves
-  // are ovate with a pointed tip, folded along the midrib, with edges rolled
-  // slightly down, a gentle arch that droops towards the tip and a little twist.
-  function leafPoint(s, u, k) {
-    const w = s.half * Math.max(0, Math.sin(pi * u ** .62)) ** .9;
-    const across = k * w;
-    const lift = s.fold * Math.abs(across) * (1 - .45 * u) - s.curl * w * k ** 4;
-    const spine = s.arch * s.len * Math.sin(pi * u) - s.droop * s.len * u * u;
-    const ripple = .012 * s.len * Math.sin(u * 11 + k * 2.5 + s.wave) * Math.abs(k);
-    const a = s.twist * u, c = Math.cos(a), sn = Math.sin(a);
-    return plus(s.start, plus(times(s.forward, u * s.len),
-      plus(times(s.side, across * c - lift * sn), times(s.up, spine + across * sn + lift * c + ripple))));
-  }
-
-  // One basil leaf starting at `start` along `forward`; its upper side turns
-  // towards `facing`.
-  function blade(start, {forward, len, half, facing, rand, young = 0}) {
-    let up = plus(facing, times(forward, -dot(facing, forward)));
-    if (Math.hypot(...up) < 1e-3) up = cross(forward, Math.abs(forward[0]) < .9 ? [1, 0, 0] : [0, 0, 1]);
-    up = unit(up);
-    const roll = (rand() - .5) * .5;
-    let side = cross(forward, up);
-    [side, up] = [plus(times(side, Math.cos(roll)), times(up, Math.sin(roll))),
-      plus(times(up, Math.cos(roll)), times(side, -Math.sin(roll)))];
-
-    const shape = {
-      start, forward, side, up, len, half, young,
-      fold: (.2 + .22 * rand()) * (1 + .8 * young),
-      curl: (.08 + .12 * rand()) * (1 - .6 * young),
-      arch: .04 + .06 * rand(),
-      droop: (.08 + .24 * rand()) * (1 - .7 * young),
-      twist: (rand() - .5) * .7,
-      wave: rand() * 6
-    };
-    const ribs = Array.from({length: 13}, (_, j) => [-1, 0, 1].map(k => leafPoint(shape, j / 12, k)));
-    const node = plus(start, plus(times(forward, -.24 * len), times(up, -.05 * len)));
-    return {
-      ribs, len, shape, petiole: [node, between(node, start, .5), start],
-      normals: [unit(plus(up, times(side, shape.fold))), unit(plus(up, times(side, -shape.fold)))]
-    };
+  // The measured left and right edges keep their positions in the capture view.
+  function leafPoint(shape, u, k) {
+    const index = u * (shape.profile.length - 1);
+    const [left, right] = between(shape.profile[Math.floor(index)],
+      shape.profile[Math.ceil(index)], index % 1);
+    const offset = mix(left, right, (k + 1) / 2);
+    const fold = .12 * (right - left) * (1 - Math.abs(k));
+    return plus(shape.center, plus(times(shape.along, (u - .5) * shape.len),
+      plus(times(shape.across, offset), times(shape.up, fold))));
   }
 
   function stroke(g, pts, ink, thickness) {
@@ -856,6 +730,8 @@
     ctx.clearRect(0, 0, w, h);
     ctx.lineCap = ctx.lineJoin = 'round';
 
+    if (showPhoto && frameImage) { drawPhoto(w, h); return; }
+
     const t = clamp((performance.now() - started) / 380, 0, 1);
     size = mix(startSize, goal, t * t * (3 - 2 * t));
     const scale = Math.min(w * .47, h * .44) * zoom / span;
@@ -984,8 +860,9 @@
   function setTray(open) {
     if (tray) tray.hidden = !open;
     canvas.hidden = open;
+    photoButton.hidden = open || !frameImage;
     toggle?.setAttribute('aria-pressed', String(open));
-    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : 'Model leaves';
+    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : countLabel;
 
     tileObserver?.disconnect();
     list?.replaceChildren();
@@ -1028,20 +905,82 @@
   }
 
   function updateDay() {
-    const day = Number(slider?.value || 0);
-    const point = viewer.growth?.trajectory?.find(p => p.day === day);
-    const rate = Number.isFinite(viewer.rate) ? viewer.rate / 100 : .02;
-    const ratio = point?.area_ratio > 0 ? point.area_ratio : Math.pow(1 + clamp(rate, -.5, 1), day);
-    goal = day ? clamp(Math.sqrt(ratio), .55, 1.50) : 1;
+    const day = slider?.disabled ? 0 : Number(slider?.value || 0);
+    const rate = viewer.rate;
+    // The pipeline computes the percent change divided by elapsed days.
+    const areaRatio = day ? 1 + day * rate / 100 : 1;
+    goal = Math.sqrt(areaRatio);
     startSize = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? goal : size;
     started = performance.now();
-
-    if (id('day-text')) {
-      id('day-text').textContent = day
-        ? (point ? 'Forecast' : 'Scenario') + ' · +' + day + (day === 1 ? ' day' : ' days')
+    const text = id('day-text');
+    if (text) {
+      const percent = value => (value > 0 ? '+' : '') + value.toFixed(2) + '%';
+      text.textContent = day
+        ? 'Day +' + day + ' · projected leaf area ' + percent(day * rate)
         : 'Capture day';
+      if (Number.isFinite(rate)) text.textContent += ' · ' + percent(rate) + '/day';
+      if (slider?.disabled) text.textContent += ' · forecast unavailable';
     }
+    showPhoto = false;
+    photoButton.textContent = 'Source photo';
     redraw();
+  }
+
+  function loadPhoto(record) {
+    const frame = record.canopy?.frame;
+    frameImage = null;
+    photoButton.hidden = true;
+    if (!frame?.data || !Array.isArray(frame.rect) || !(frame.rect[2] > 0 && frame.rect[3] > 0)) return;
+    const img = new Image();
+    img.onload = () => {
+      if (viewer.latest !== record) return;
+      frameImage = img;
+      photoButton.hidden = !canvas || canvas.hidden;
+      redraw();
+    };
+    img.src = 'data:' + frame.mime + ';base64,' + frame.data;
+  }
+
+  photoButton.onclick = () => {
+    if (!frameImage) return;
+    if (!showPhoto) {
+      if (slider) slider.value = '0';
+      updateDay();
+      showPhoto = true;
+    } else showPhoto = false;
+    photoButton.textContent = showPhoto ? 'Back to model' : 'Source photo';
+    redraw();
+  };
+
+  function drawPhoto(w, h) {
+    const canopy = viewer.latest.canopy, [x, y, width, height] = canopy.frame.rect;
+    const scale = Math.min(w / width, h / height);
+    const left = (w - width * scale) / 2, top = (h - height * scale) / 2;
+    ctx.drawImage(frameImage, left, top, width * scale, height * scale);
+    const px = v => left + (v - x) * scale, py = v => top + (v - y) * scale;
+    ctx.strokeStyle = '#008fa6';
+    ctx.lineWidth = 1;
+    for (const [i, leaf] of blades.entries()) {
+      if (canopy.units > 0) for (const ring of leaf.source.rings_q || []) {
+        ctx.beginPath();
+        for (let j = 0; j + 1 < ring.length; j += 2) {
+          const u = px(ring[j] / canopy.units), v = py(ring[j+1] / canopy.units);
+          if (j === 0) ctx.moveTo(u, v); else ctx.lineTo(u, v);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+      const [cx, cy] = leaf.source.center;
+      ctx.save();
+      ctx.font = 'bold 9px system-ui';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = '#12312e';
+      ctx.lineWidth = 2;
+      ctx.strokeText(String(i + 1), px(cx), py(cy));
+      ctx.fillStyle = 'white';
+      ctx.fillText(String(i + 1), px(cx), py(cy));
+      ctx.restore();
+    }
   }
 
   function home() {
@@ -1061,7 +1000,7 @@
   if (toggle && tray) toggle.onclick = () => setTray(tray.hidden);
 
   canvas.onpointerdown = e => {
-    if (e.button !== 0 || drag) return;
+    if (showPhoto || e.button !== 0 || drag) return;
     drag = [e.pointerId, e.clientX, e.clientY];
     canvas.setPointerCapture(e.pointerId);
   };
@@ -1085,6 +1024,7 @@
   }, {passive: false});
 
   canvas.onkeydown = e => {
+    if (showPhoto && e.key !== 'Home') return;
     if (e.key === 'Home') home();
     else if (e.key === 'ArrowLeft') yaw -= .12;
     else if (e.key === 'ArrowRight') yaw += .12;
@@ -1105,7 +1045,15 @@
 
     if (status) status.hidden = true;
     if (id('data-load')) id('data-load').hidden = true;
-    if (slider) slider.disabled = false;
+    if (slider) {
+      const rate = viewer.rate, days = viewer.growth?.max_days;
+      const valid = Number.isFinite(rate) && Number.isInteger(days) && days > 0;
+      // Stop where the extrapolated area would reach zero.
+      const positiveDays = rate < 0 ? Math.ceil(-100 / rate) - 1 : days;
+      slider.max = String(valid ? Math.max(0, Math.min(days, positiveDays)) : 0);
+      slider.disabled = Number(slider.max) < 1;
+    }
+    loadPhoto(viewer.latest);
     if (toggle) toggle.hidden = !tray;
     if (id('count-badge')) {
       id('count-badge').textContent = String(blades.length);
