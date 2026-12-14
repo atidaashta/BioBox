@@ -46,6 +46,7 @@
     251, 252, 254, 255, 259, 261, 266, 267, 268, 270, 271, 280, 282, 283,
     293, 296, 298, 310, 314, 326, 327, 328, 340,
   ];
+  let material, maskPosition, loadVersion = 0;
   let countLabel, frameImage, showPhoto = false;
   const photoButton = document.createElement('button');
   photoButton.type = 'button';
@@ -62,7 +63,7 @@
       Math.hypot(...s.axis) > 0 && Number.isFinite(s.length) && s.length > 0 &&
       Array.isArray(s.profile) && s.profile.length >= 3 && s.profile.every(pair));
 
-    if (!rows.length) throw Error('No usable leaf outlines were found in this capture.');
+    if (!rows.length && !record.canopy?.masked_png) throw Error('No usable leaf outlines were found in this capture.');
 
     homePitch = clamp(cam.elevation_deg ?? (record.view === 'top' ? 85 : 0), -90, 90) * rad;
     roll = (cam.roll_deg || 0) * rad;
@@ -72,6 +73,12 @@
 
     const projectEnds = rows.flatMap(s => [-0.5, 0.5].map(k =>
       level(s.center.map((v, i) => v + k * s.axis[i] * s.length))));
+    const canopy = record.canopy;
+    if (canopy?.masked_png) {
+      const extent = Math.max(canopy.width_px, canopy.height_px);
+      for (const x of [-.5, .5]) for (const y of [-.5, .5])
+        projectEnds.push(level([x * canopy.width_px / extent, y * canopy.height_px / extent]));
+    }
     const xs = projectEnds.map(p => p[0]), ys = projectEnds.map(p => p[1]);
     const low = Math.max(...ys), high = Math.min(...ys);
     const width = Math.max(...xs) - Math.min(...xs);
@@ -89,6 +96,10 @@
     // Anchor each surface to its own measured centre, axis and cross-sections.
     // Only depth and stem paths have to be inferred from this camera view.
     const fromView = (right, up, front) => [right, up * cp + front * sp, -up * sp + front * cp];
+    maskPosition = (x, y, depth) => {
+      const p = level([x, y]);
+      return fromView(p[0] - origin[0], origin[1] - p[1], depth);
+    };
     const rand = seeded(record.capture_identity || record.file_name || 'basil');
     blades = rows.map((row, i) => {
       const [x, y] = level(row.center);
@@ -113,9 +124,14 @@
         ao: 1, normals: [shape.up, shape.up], source: row,
         petiole: [node, between(node, shape.start, .5), shape.start]};
     });
-    shoots = growStems(blades, {low: origin[1] - low, high: origin[1] - high, rand});
+    shoots = record.canopy?.masked_png ? [] : growStems(blades, {low: origin[1] - low, high: origin[1] - high, rand});
 
     const points = blades.flatMap(l => l.ribs.flat()).concat(shoots.flatMap(s => s.pts));
+    if (canopy?.masked_png) {
+      const extent = Math.max(canopy.width_px, canopy.height_px);
+      for (const x of [-.5, .5]) for (const y of [-.5, .5])
+        points.push(maskPosition(x * canopy.width_px / extent, y * canopy.height_px / extent, 0));
+    }
     const bottom = Math.min(-potHeight, ...points.map(p => p[1]));
     const top = Math.max(0, ...points.map(p => p[1]));
     midY = (top + bottom) / 2;
@@ -714,9 +730,99 @@
     };
   }
 
+  // Partition the actual foreground. Each source pixel is assigned once, even
+  // where two reviewed outlines overlap. Unassigned foliage stays uncounted.
+  function maskMaterial(image, canopy, leaves) {
+    const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
+    const extent = Math.max(canopy.width_px, canopy.height_px);
+    const dx = canopy.width_px / extent / w, dy = canopy.height_px / extent / h;
+    const surface = (width, height) => {
+      const tile = document.createElement('canvas');
+      tile.width = width; tile.height = height;
+      return tile;
+    };
+    const remainder = surface(w, h);
+    const g = remainder.getContext('2d', {willReadFrequently: true});
+    g.drawImage(image, 0, 0);
+    const pixels = g.getImageData(0, 0, w, h);
+    let alphaSum = 0;
+    for (let i = 3; i < pixels.data.length; i += 4) alphaSum += pixels.data[i];
+    const areaPx = alphaSum / 255 * canopy.width_px * canopy.height_px / (w * h);
+    const pieces = [];
+    function piece(tile, x, y, depthOffset) {
+      // A shallow curved surface gives the single view an approximate depth.
+      // Its front projection preserves the original pixel registration.
+      const unitX = (x + tile.width / 2) / w * 2 - 1;
+      const front = (.14 * (1 - unitX * unitX) + depthOffset) * w * dx;
+      const slope = -.56 * unitX;
+      const corners = [[0, 0], [tile.width, 0], [0, tile.height]].map(([u, v]) =>
+        maskPosition((x + u - w / 2) * dx, (y + v - h / 2) * dy,
+          front + slope * (u - tile.width / 2) * dx));
+      const patch = {tile, corners};
+      pieces.push(patch);
+      return patch;
+    }
+    for (const leaf of leaves) {
+      const rings = (leaf.source.rings_q || []).filter(r => r.length >= 6 && r.length % 2 === 0);
+      if (!rings.length || !(canopy.units > 0)) continue;
+      const outline = rings.map(r => {
+        const points = [];
+        for (let j = 0; j < r.length; j += 2)
+          points.push([w / 2 + r[j] / canopy.units / dx, h / 2 + r[j + 1] / canopy.units / dy]);
+        return points;
+      });
+      const coords = outline.flat();
+      const xx = coords.map(p => p[0]), yy = coords.map(p => p[1]);
+      const x = Math.max(0, Math.floor(Math.min(...xx))), y = Math.max(0, Math.floor(Math.min(...yy)));
+      const width = Math.min(w, Math.ceil(Math.max(...xx))) - x;
+      const height = Math.min(h, Math.ceil(Math.max(...yy))) - y;
+      if (width < 1 || height < 1) continue;
+      const tile = surface(width, height), t = tile.getContext('2d', {willReadFrequently: true});
+      t.beginPath();
+      for (const ring of outline) {
+        ring.forEach(([u, v], j) => { if (j) t.lineTo(u - x, v - y); else t.moveTo(u - x, v - y); });
+        t.closePath();
+      }
+      t.fill('evenodd');
+      const cut = t.getImageData(0, 0, width, height);
+      let occupied = false;
+      for (let v = 0; v < height; v++) for (let u = 0; u < width; u++) {
+        const dst = 4 * (v * width + u), src = 4 * ((y + v) * w + x + u);
+        if (cut.data[dst + 3] < 128 || !pixels.data[src + 3]) { cut.data[dst + 3] = 0; continue; }
+        cut.data.set(pixels.data.subarray(src, src + 4), dst);
+        pixels.data[src + 3] = 0;
+        occupied = true;
+      }
+      if (!occupied) continue;
+      t.putImageData(cut, 0, 0);
+      const captureDepth = leaf.shape.center[1] * Math.sin(homePitch) + leaf.shape.center[2] * Math.cos(homePitch);
+      leaf.patch = piece(tile, x, y, .06 * captureDepth);
+    }
+    g.putImageData(pixels, 0, 0);
+    for (let x = 0; x < w;) {
+      const width = Math.min(w - x, Math.ceil(w / 18));
+      const strip = surface(width, h);
+      strip.getContext('2d').drawImage(remainder, x, 0, width, h, 0, 0, width, h);
+      piece(strip, x, 0, 0);
+      x += width;
+    }
+    const corners = [[0, 0], [w, 0], [0, h]].map(([x, y]) =>
+      maskPosition((x - w / 2) * dx, (y - h / 2) * dy, 0));
+    return {pieces, areaPx, front: {tile: image, corners}};
+  }
+
+  function drawPatch(g, tile, [a, b, c]) {
+    const width = tile.width, height = tile.height;
+    g.save();
+    g.transform((b[0] - a[0]) / width, (b[1] - a[1]) / width,
+      (c[0] - a[0]) / height, (c[1] - a[1]) / height, a[0], a[1]);
+    g.drawImage(tile, 0, 0);
+    g.restore();
+  }
+
   function paint() {
     queued = false;
-    if (!blades.length || canvas.hidden) return;
+    if ((!material && !blades.length) || canvas.hidden) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
 
@@ -765,7 +871,7 @@
       add(base, () => fill(base, color(potColor, .67)));
     }
 
-    if (renderGL({w, h, dpr, scale, ...camera})) {
+    if (!material && renderGL({w, h, dpr, scale, ...camera})) {
       if (t < 1 && size !== goal) redraw();
       return;
     }
@@ -790,6 +896,22 @@
           add(pts, () => fill(pts, color(ink)));
         }
       }
+    }
+
+    if (material) {
+      const frontView = Math.abs(Math.sin(yaw / 2)) < 1e-8 && Math.abs(pitch - homePitch) < 1e-8;
+      if (frontView) {
+        queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
+        drawPatch(ctx, material.front.tile, material.front.corners.map(p => project(p, size)));
+      } else {
+        for (const patch of material.pieces) {
+          const points = patch.corners.map(p => project(p, size));
+          add(points, () => drawPatch(ctx, patch.tile, points));
+        }
+        queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
+      }
+      if (t < 1 && size !== goal) redraw();
+      return;
     }
 
     const line = clamp(scale * .0016, .5, 1.5);
@@ -842,6 +964,18 @@
     const tile = document.createElement('canvas');
     tile.width = 104;
     tile.height = 70;
+    if (leaf.patch) {
+      const {corners, tile: photo} = leaf.patch;
+      const [a, b, c] = corners.map(camera.project);
+      const points = [a, b, c, plus(b, plus(c, times(a, -1)))];
+      const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+      const width = Math.max(...xs) - Math.min(...xs), height = Math.max(...ys) - Math.min(...ys);
+      const factor = Math.min(88 / Math.max(.001, width), 56 / Math.max(.001, height));
+      const framed = points.map(([x, y]) => [52 + (x - Math.min(...xs) - width / 2) * factor,
+        35 + (y - Math.min(...ys) - height / 2) * factor]);
+      drawPatch(tile.getContext('2d'), photo, framed);
+      return tile;
+    }
     const ribs = leaf.ribs.map(row => row.map(camera.project));
     const points = ribs.flat();
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
@@ -918,6 +1052,10 @@
       text.textContent = day
         ? 'Day +' + day + ' · projected leaf area ' + percent(day * rate)
         : 'Capture day';
+      if (material) {
+        const area = Math.round(material.areaPx * areaRatio).toLocaleString('en-GB');
+        text.textContent += ' · ' + (day ? '' : 'mask area ') + area + ' px';
+      }
       if (Number.isFinite(rate)) text.textContent += ' · ' + percent(rate) + '/day';
       if (slider?.disabled) text.textContent += ' · forecast unavailable';
     }
@@ -1037,10 +1175,30 @@
 
   new ResizeObserver(redraw).observe(stage);
 
-  function show(data) {
+  async function show(data) {
+    const version = ++loadVersion;
+    canvas.hidden = true;
+    if (tray) tray.hidden = true;
+    if (toggle) toggle.hidden = true;
+    if (slider) slider.disabled = true;
+    reset.hidden = true;
+    photoButton.hidden = true;
+    frameImage = null;
+    material = null;
     viewer = data?.viewer || data;
     if (!ctx || !viewer?.latest) throw Error('No 3D data is available for this capture.');
     makeModel(viewer.latest);
+    const canopy = viewer.latest.canopy;
+    if (canopy?.masked_png) {
+      if (!(canopy.width_px > 0 && canopy.height_px > 0)) throw Error('The saved mask dimensions are missing.');
+      const img = new Image();
+      img.src = canopy.masked_png.startsWith('data:') ? canopy.masked_png : 'data:image/png;base64,' + canopy.masked_png;
+      try { await img.decode(); }
+      catch { if (version === loadVersion) throw Error('Could not read the mask for this capture.'); }
+      if (version !== loadVersion) return;
+      material = maskMaterial(img, canopy, blades);
+      blades = blades.filter(leaf => leaf.patch);
+    } else countLabel += ' (outlines only)';
     GL.dirty = true;
 
     if (status) status.hidden = true;
@@ -1054,7 +1212,7 @@
       slider.disabled = Number(slider.max) < 1;
     }
     loadPhoto(viewer.latest);
-    if (toggle) toggle.hidden = !tray;
+    if (toggle) toggle.hidden = !tray || !blades.length;
     if (id('count-badge')) {
       id('count-badge').textContent = String(blades.length);
     }
@@ -1086,7 +1244,7 @@
   if (input) input.onchange = async () => {
     if (!input.files[0]) return;
     try {
-      show(JSON.parse(await input.files[0].text()));
+      await show(JSON.parse(await input.files[0].text()));
     } catch (e) {
       error(e.message);
     }
@@ -1100,11 +1258,11 @@
         if (!embedded) {
           throw Error('Choose digital_twin.json to open the saved capture.');
         }
-        show(JSON.parse(embedded));
+        await show(JSON.parse(embedded));
       } else {
         const response = await fetch('digital_twin.json', {cache: 'no-store'});
         if (!response.ok) throw Error('Could not load digital_twin.json.');
-        show(await response.json());
+        await show(await response.json());
       }
     } catch (e) {
       error(e.message);
