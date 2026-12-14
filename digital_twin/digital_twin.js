@@ -387,7 +387,7 @@
   const FRAGMENT = `#version 300 es
     precision highp float; precision highp sampler2DShadow;
     in vec3 vPos, vNormal, vColor; in vec2 vUv; in float vKind, vAo; in vec4 vLight;
-    uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel, uRim, uGround;
+    uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel, uRim, uGround; uniform sampler2D uPhoto; uniform bool uTextured, uCaptureView;
     out vec4 outColor;
     const vec2 DISK[12] = vec2[](vec2(-.326,-.406), vec2(-.840,-.074), vec2(-.696,.457), vec2(-.203,.621),
       vec2(.962,-.195), vec2(.473,-.480), vec2(.519,.767), vec2(.185,-.893), vec2(.507,.064),
@@ -419,6 +419,7 @@
     vec3 aces(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
 
     void main() {
+      if (uTextured && uCaptureView && vKind > .5 && vKind < 1.5) discard;
       if (vKind > 3.5) {
         if (uGround <= 0.) discard;
         // The table only receives the plant's shadow and a soft contact shadow.
@@ -434,6 +435,16 @@
       vec3 base = linear(vColor) * (vKind < 1.5 ? .78 : 1.);
       float ao = vAo, sh = shadow(2.5);
       vec3 colour;
+      if (vKind < .5 && uTextured) {
+        vec4 sampleColor = texture(uPhoto, vUv);
+        if (sampleColor.a < .5) discard;
+        // Keep the captured colour, adding soft surface lighting as the view turns.
+        float diffuse = max(dot(N, L), 0.);
+        float highlight = pow(max(dot(N, normalize(L + V)), 0.), 24.);
+        vec3 lit = sampleColor.rgb * (.76 + .23 * diffuse + .10 * sh) + .045 * highlight * sh;
+        outColor = vec4(clamp(lit, 0., 1.), 1.);
+        return;
+      }
       if (vKind < .5) {
         float u = vUv.x, v = abs(vUv.y);
         // Fine bumps between the veins, from the surface gradient of the quilt pattern.
@@ -486,12 +497,16 @@
     }`;
 
   const DEPTH_VERTEX = `#version 300 es
-    in vec3 aPos; in float aKind; uniform mat4 uLight; uniform float uGrowth;
+    in vec3 aPos; in float aKind; in vec2 aUv; uniform mat4 uLight; uniform float uGrowth;
+    out vec2 vUv; out float vKind;
     void main() {
+      vUv = aUv; vKind = aKind;
       gl_Position = aKind > 3.5 ? vec4(2., 2., 2., 1.) : uLight * vec4(aKind < 1.5 ? aPos * uGrowth : aPos, 1.0);
     }`;
   const DEPTH_FRAGMENT = `#version 300 es
-    precision mediump float; void main() {}`;
+    precision mediump float;
+    in vec2 vUv; in float vKind; uniform sampler2D uPhoto; uniform bool uTextured;
+    void main() { if (uTextured && vKind < .5 && texture(uPhoto, vUv).a < .5) discard; }`;
 
   function setupGL() {
     const surface = document.createElement('canvas');
@@ -519,13 +534,20 @@
       [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) {
       gl.texParameteri(gl.TEXTURE_2D, k, v);
     }
+    const photo = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, photo);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    gl.activeTexture(gl.TEXTURE0);
     const frame = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     Object.assign(GL, {surface, gl, size, depth, frame,
       main: program(VERTEX, FRAGMENT), shadow: program(DEPTH_VERTEX, DEPTH_FRAGMENT),
-      vao: gl.createVertexArray(), vertices: gl.createBuffer(), indices: gl.createBuffer()});
+      vao: gl.createVertexArray(), vertices: gl.createBuffer(), indices: gl.createBuffer(), photo});
   }
 
   // One interleaved vertex list: position, normal, sRGB colour, uv, kind, ambient.
@@ -545,18 +567,60 @@
       }
     };
 
-    // Leaves: the curved, folded blade from leafPoint, darker near the stalk.
-    for (const leaf of blades) {
-      const s = leaf.shape, rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
-      grid(rows, cols, (j, i) => {
-        const u = j / (rows - 1), k = i / (cols - 1) * 2 - 1, e = .02;
-        const du = plus(leafPoint(s, Math.min(1, u + e), k), times(leafPoint(s, Math.max(0, u - e), k), -1));
-        const dk = plus(leafPoint(s, u, Math.min(1, k + e)), times(leafPoint(s, u, Math.max(-1, k - e)), -1));
-        let n = cross(du, dk);
-        n = Math.hypot(...n) < 1e-12 ? s.up : unit(n);
-        if (dot(n, s.up) < 0) n = times(n, -1);
-        vertex(leafPoint(s, u, k), n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
-      });
+    // Each cut-out becomes its own curved mesh. A texture atlas preserves the
+    // real leaf edges, holes, colours and the one-pixel/one-region ownership.
+    if (material) {
+      const max = GL.gl.getParameter(GL.gl.MAX_TEXTURE_SIZE);
+      const atlasWidth = Math.min(max, 2048);
+      let x = 1, y = 1, rowHeight = 0;
+      for (const patch of material.pieces) {
+        const {width, height} = patch.tile;
+        if (width + 2 > atlasWidth) throw Error('Foliage texture exceeds GPU limit');
+        if (x + width + 1 > atlasWidth) { y += rowHeight + 2; x = 1; rowHeight = 0; }
+        patch.atlas = [x, y];
+        x += width + 2;
+        rowHeight = Math.max(rowHeight, height);
+      }
+      const atlasHeight = y + rowHeight + 1;
+      if (atlasHeight > max) throw Error('Foliage texture exceeds GPU limit');
+      const atlas = document.createElement('canvas');
+      atlas.width = atlasWidth; atlas.height = atlasHeight;
+      const g = atlas.getContext('2d');
+      for (const patch of material.pieces) {
+        const [x, y] = patch.atlas, {tile, point} = patch;
+        g.drawImage(tile, x, y);
+        const rows = 7, cols = 7;
+        grid(rows, cols, (j, i) => {
+          const u = i / (cols - 1), v = j / (rows - 1), e = .005;
+          const du = plus(point(Math.min(1, u + e), v), times(point(Math.max(0, u - e), v), -1));
+          const dv = plus(point(u, Math.min(1, v + e)), times(point(u, Math.max(0, v - e)), -1));
+          vertex(point(u, v), unit(cross(dv, du)), [1, 1, 1],
+            [(x + u * tile.width) / atlasWidth, (y + v * tile.height) / atlasHeight], 0, 1);
+        });
+      }
+      const gl = GL.gl;
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, GL.photo);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
+    } else {
+      // Leaves: the curved, folded blade from leafPoint, darker near the stalk.
+      for (const leaf of blades) {
+        const s = leaf.shape, rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
+        grid(rows, cols, (j, i) => {
+          const u = j / (rows - 1), k = i / (cols - 1) * 2 - 1, e = .02;
+          const du = plus(leafPoint(s, Math.min(1, u + e), k), times(leafPoint(s, Math.max(0, u - e), k), -1));
+          const dk = plus(leafPoint(s, u, Math.min(1, k + e)), times(leafPoint(s, u, Math.max(-1, k - e)), -1));
+          let n = cross(du, dk);
+          n = Math.hypot(...n) < 1e-12 ? s.up : unit(n);
+          if (dot(n, s.up) < 0) n = times(n, -1);
+          vertex(leafPoint(s, u, k), n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
+        });
+      }
     }
 
     // Stems and leaf stalks: round tubes that taper with the load they carry.
@@ -657,6 +721,8 @@
       GL.surface.width = width;
       GL.surface.height = height;
     }
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, GL.photo);
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(GL.vao);
@@ -665,6 +731,8 @@
     gl.viewport(0, 0, GL.size, GL.size);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(GL.shadow);
+    gl.uniform1i(gl.getUniformLocation(GL.shadow, 'uPhoto'), 1);
+    gl.uniform1i(gl.getUniformLocation(GL.shadow, 'uTextured'), Boolean(material));
     gl.uniformMatrix4fv(gl.getUniformLocation(GL.shadow, 'uLight'), false, light);
     gl.uniform1f(gl.getUniformLocation(GL.shadow, 'uGrowth'), size);
     gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -678,6 +746,9 @@
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const p = GL.main, at = name => gl.getUniformLocation(p, name);
     gl.useProgram(p);
+    gl.uniform1i(at('uPhoto'), 1);
+    gl.uniform1i(at('uTextured'), Boolean(material));
+    gl.uniform1i(at('uCaptureView'), Math.abs(Math.sin(yaw / 2)) < 1e-8 && Math.abs(pitch - homePitch) < 1e-8);
     gl.uniformMatrix4fv(at('uView'), false, matrix(clip));
     gl.uniformMatrix4fv(at('uLight'), false, light);
     gl.uniform1f(at('uGrowth'), size);
@@ -749,20 +820,44 @@
     for (let i = 3; i < pixels.data.length; i += 4) alphaSum += pixels.data[i];
     const areaPx = alphaSum / 255 * canopy.width_px * canopy.height_px / (w * h);
     const pieces = [];
-    function piece(tile, x, y, depthOffset) {
-      // A shallow curved surface gives the single view an approximate depth.
-      // Its front projection preserves the original pixel registration.
+    const rand = seeded(viewer.latest.capture_identity || viewer.latest.file_name || 'plant');
+    function piece(tile, x, y, row, neighbour) {
       const unitX = (x + tile.width / 2) / w * 2 - 1;
-      const front = (.14 * (1 - unitX * unitX) + depthOffset) * w * dx;
-      const slope = -.56 * unitX;
-      const corners = [[0, 0], [tile.width, 0], [0, tile.height]].map(([u, v]) =>
-        maskPosition((x + u - w / 2) * dx, (y + v - h / 2) * dy,
-          front + slope * (u - tile.width / 2) * dx));
-      const patch = {tile, corners};
+      const unitY = (y + tile.height / 2) / h;
+      // The spread in depth is bounded by the observed canopy width and pot.
+      // Position and shape in the camera plane always come from the photo.
+      const envelope = Math.min(.48 * w * dx, 1.52 * radius);
+      const shell = Math.sqrt(Math.max(.06, 1 - unitX * unitX)) * (.70 + .30 * Math.sin(pi * unitY));
+      const centreDepth = (rand() * 2 - 1) * envelope * shell;
+      const axis = row && pair(row.axis) ? unit(row.axis) : [Math.cos(unitY * 12), Math.sin(unitY * 12)];
+      const slopeX = (rand() < .5 ? -1 : 1) * (1.20 + 2.00 * rand());
+      const slopeY = (rand() - .5) * 1.35;
+      const bend = Math.max(tile.width * dx, tile.height * dy) * (.09 + .12 * rand());
+      function point(u, v) {
+        if (neighbour) {
+          // Unclassified pieces follow nearby photographed foliage instead of
+          // floating as independent pieces at unrelated depths.
+          return neighbour.point((x + u * tile.width - neighbour.x) / neighbour.tile.width,
+            (y + v * tile.height - neighbour.y) / neighbour.tile.height);
+        }
+        const alongX = (u - .5) * tile.width * dx, alongY = (v - .5) * tile.height * dy;
+        const leafAlong = alongX * axis[0] + alongY * axis[1];
+        const across = -alongX * axis[1] + alongY * axis[0];
+        const xx = (x + u * tile.width - w / 2) * dx, yy = (y + v * tile.height - h / 2) * dy;
+        const cap = envelope * Math.sqrt(Math.max(.035, 1 - (xx / (w * dx / 2)) ** 2));
+        const depth = clamp(centreDepth + slopeX * alongX + slopeY * alongY + .12 * (leafAlong - across)
+          + bend * Math.sin(pi * u) * Math.sin(pi * v), -cap, cap);
+        return maskPosition(xx, yy, depth);
+      }
+      const corners = [point(0, 0), point(1, 0), point(0, 1)];
+      const patch = {tile, corners, point, x, y};
       pieces.push(patch);
       return patch;
     }
-    for (const leaf of leaves) {
+
+    const selected = new Set(leaves.map(leaf => leaf.source));
+    const regions = leaves.concat((viewer.latest.leaves || []).filter(row => !selected.has(row)).map(source => ({source})));
+    for (const leaf of regions) {
       const rings = (leaf.source.rings_q || []).filter(r => r.length >= 6 && r.length % 2 === 0);
       if (!rings.length || !(canopy.units > 0)) continue;
       const outline = rings.map(r => {
@@ -795,29 +890,58 @@
       }
       if (!occupied) continue;
       t.putImageData(cut, 0, 0);
-      const captureDepth = leaf.shape.center[1] * Math.sin(homePitch) + leaf.shape.center[2] * Math.cos(homePitch);
-      leaf.patch = piece(tile, x, y, .06 * captureDepth);
+      leaf.patch = piece(tile, x, y, leaf.source);
     }
     g.putImageData(pixels, 0, 0);
-    for (let x = 0; x < w;) {
-      const width = Math.min(w - x, Math.ceil(w / 18));
-      const strip = surface(width, h);
-      strip.getContext('2d').drawImage(remainder, x, 0, width, h, 0, 0, width, h);
-      piece(strip, x, 0, 0);
-      x += width;
+    // Preserve the remaining photographed foreground in small patches. It is
+    // part of the visible canopy, but is not assigned another leaf number.
+    const contourPieces = pieces.slice();
+    const step = Math.max(12, Math.round(w / 26));
+    for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
+      const width = Math.min(step, w - x), height = Math.min(step, h - y);
+      let occupied = false;
+      for (let v = y; v < y + height && !occupied; v++) for (let u = x; u < x + width; u++)
+        if (pixels.data[(v * w + u) * 4 + 3]) { occupied = true; break; }
+      if (!occupied) continue;
+      const tile = surface(width, height);
+      tile.getContext('2d').drawImage(remainder, x, y, width, height, 0, 0, width, height);
+      let neighbour, best = (2 * step) ** 2;
+      for (const patch of contourPieces) {
+        const cx = clamp(x + width / 2, patch.x, patch.x + patch.tile.width);
+        const cy = clamp(y + height / 2, patch.y, patch.y + patch.tile.height);
+        const gap = (cx - x - width / 2) ** 2 + (cy - y - height / 2) ** 2;
+        if (gap < best) { neighbour = patch; best = gap; }
+      }
+      piece(tile, x, y, undefined, neighbour);
     }
     const corners = [[0, 0], [w, 0], [0, h]].map(([x, y]) =>
       maskPosition((x - w / 2) * dx, (y - h / 2) * dy, 0));
     return {pieces, areaPx, front: {tile: image, corners}};
   }
 
-  function drawPatch(g, tile, [a, b, c]) {
-    const width = tile.width, height = tile.height;
-    g.save();
-    g.transform((b[0] - a[0]) / width, (b[1] - a[1]) / width,
-      (c[0] - a[0]) / height, (c[1] - a[1]) / height, a[0], a[1]);
-    g.drawImage(tile, 0, 0);
-    g.restore();
+  function queuePatch(patch, project, add, g) {
+    const tile = patch.tile, divisions = clamp(Math.ceil(Math.max(tile.width, tile.height) / 30), 2, 5);
+    const points = Array.from({length: divisions + 1}, (_, j) =>
+      Array.from({length: divisions + 1}, (_, i) => project(patch.point(i / divisions, j / divisions))));
+    const sw = tile.width / divisions, sh = tile.height / divisions;
+    function triangle(a, b, c, x, y, flipped) {
+      add([a, b, c], () => {
+        const sx = flipped ? -sw : sw, sy = flipped ? -sh : sh;
+        const ux = (b[0] - a[0]) / sx, uy = (b[1] - a[1]) / sx;
+        const vx = (c[0] - a[0]) / sy, vy = (c[1] - a[1]) / sy;
+        if (Math.abs(ux * vy - uy * vx) < 1e-10) return;
+        g.save();
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.closePath(); g.clip();
+        g.transform(ux, uy, vx, vy, a[0] - ux * x - vx * y, a[1] - uy * x - vy * y);
+        g.drawImage(tile, 0, 0);
+        g.restore();
+      });
+    }
+    for (let j = 0; j < divisions; j++) for (let i = 0; i < divisions; i++) {
+      const a = points[j][i], b = points[j][i+1], c = points[j+1][i], d = points[j+1][i+1];
+      triangle(a, b, c, i * sw, j * sh, false);
+      triangle(d, c, b, (i+1) * sw, (j+1) * sh, true);
+    }
   }
 
   function paint() {
@@ -871,7 +995,7 @@
       add(base, () => fill(base, color(potColor, .67)));
     }
 
-    if (!material && renderGL({w, h, dpr, scale, ...camera})) {
+    if (renderGL({w, h, dpr, scale, ...camera})) {
       if (t < 1 && size !== goal) redraw();
       return;
     }
@@ -902,12 +1026,30 @@
       const frontView = Math.abs(Math.sin(yaw / 2)) < 1e-8 && Math.abs(pitch - homePitch) < 1e-8;
       if (frontView) {
         queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
-        drawPatch(ctx, material.front.tile, material.front.corners.map(p => project(p, size)));
+        const [a,b,c] = material.front.corners.map(p => project(p, size));
+        const image = material.front.tile;
+        ctx.save();
+        ctx.transform((b[0]-a[0])/image.width,(b[1]-a[1])/image.width,
+          (c[0]-a[0])/image.height,(c[1]-a[1])/image.height,a[0],a[1]);
+        ctx.drawImage(image,0,0);
+        ctx.restore();
       } else {
-        for (const patch of material.pieces) {
-          const points = patch.corners.map(p => project(p, size));
-          add(points, () => drawPatch(ctx, patch.tile, points));
+        for (const shoot of shoots) {
+          const pts = shoot.pts.map(p => project(p, size));
+          add(pts, () => {
+            ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+            for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+            ctx.strokeStyle = '#678943'; ctx.lineWidth = Math.max(.5, shoot.r * scale * size * 1.5); ctx.stroke();
+          });
         }
+        for (const leaf of blades) {
+          const pts = leaf.petiole.map(p => project(p, size));
+          add(pts, () => {
+            ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]);
+            ctx.strokeStyle = '#75944c'; ctx.lineWidth = Math.max(.4, .0015 * scale * size); ctx.stroke();
+          });
+        }
+        for (const patch of material.pieces) queuePatch(patch, p => project(p, size), add, ctx);
         queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
       }
       if (t < 1 && size !== goal) redraw();
@@ -965,15 +1107,20 @@
     tile.width = 104;
     tile.height = 70;
     if (leaf.patch) {
-      const {corners, tile: photo} = leaf.patch;
-      const [a, b, c] = corners.map(camera.project);
-      const points = [a, b, c, plus(b, plus(c, times(a, -1)))];
-      const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
-      const width = Math.max(...xs) - Math.min(...xs), height = Math.max(...ys) - Math.min(...ys);
-      const factor = Math.min(88 / Math.max(.001, width), 56 / Math.max(.001, height));
-      const framed = points.map(([x, y]) => [52 + (x - Math.min(...xs) - width / 2) * factor,
-        35 + (y - Math.min(...ys) - height / 2) * factor]);
-      drawPatch(tile.getContext('2d'), photo, framed);
+      const patch = leaf.patch;
+      const pts = Array.from({length: 7}, (_, j) =>
+        Array.from({length: 7}, (_, i) => camera.project(patch.point(i / 6, j / 6)))).flat();
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      const scale = Math.min(88 / Math.max(.001, w), 56 / Math.max(.001, h));
+      const project = p => {
+        const [x, y, z] = camera.project(p);
+        return [52 + (x - Math.min(...xs) - w / 2) * scale,
+          35 + (y - Math.min(...ys) - h / 2) * scale, z];
+      };
+      const queue = [];
+      queuePatch(patch, project, (pts, draw) => queue.push({z: pts.reduce((sum,p) => sum+p[2],0)/3,draw}), tile.getContext('2d'));
+      queue.sort((a,b) => a.z-b.z).forEach(item => item.draw());
       return tile;
     }
     const ribs = leaf.ribs.map(row => row.map(camera.project));
@@ -1198,6 +1345,28 @@
       if (version !== loadVersion) return;
       material = maskMaterial(img, canopy, blades);
       blades = blades.filter(leaf => leaf.patch);
+      for (const leaf of blades) {
+        const {point, tile} = leaf.patch, axis = unit(leaf.source.axis);
+        // Choose the attachment at the end of the photographed major axis.
+        const offset = Math.min(.45, leaf.len / (2 * Math.max(.001, tile.width / Math.max(canopy.width_px, canopy.height_px))));
+        const u = clamp(.5 - axis[0] * offset, .05, .95);
+        const v = clamp(.5 - axis[1] * offset, .05, .95);
+        const tip = point(u, v), inside = point(.5, .5);
+        leaf.shape.start = tip;
+        const node = plus(tip, times(plus(tip, times(inside, -1)), .25));
+        leaf.petiole = [node, between(node, tip, .5), tip];
+      }
+      if (blades.length) {
+        const heights = blades.map(leaf => leaf.shape.start[1]);
+        shoots = growStems(blades, {low:Math.min(...heights), high:Math.max(...heights),
+          rand:seeded(viewer.latest.capture_identity || viewer.latest.file_name || 'plant')});
+      }
+      for (const patch of material.pieces) {
+        for (const u of [0, .5, 1]) for (const v of [0, .5, 1]) {
+          const [x, y, z] = patch.point(u, v);
+          span = Math.max(span, Math.hypot(x, y - midY, z));
+        }
+      }
     } else countLabel += ' (outlines only)';
     GL.dirty = true;
 
