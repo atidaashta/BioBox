@@ -34,15 +34,13 @@
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
 
-  class ViewerError extends Error {}
-
   function makeModel(record) {
     const cam = record.camera || {}, rim = cam.rim || {};
     const rows = (record.leaves || []).filter(s => pair(s.center) && pair(s.axis) &&
       Math.hypot(...s.axis) > 0 && Number.isFinite(s.length) && s.length > 0 &&
       Array.isArray(s.profile) && s.profile.length >= 3 && s.profile.every(pair));
 
-    if (!rows.length) throw new ViewerError('No usable leaf outlines were found in this capture.');
+    if (!rows.length) throw Error('No usable leaf outlines were found in this capture.');
 
     homePitch = clamp(cam.elevation_deg ?? (record.view === 'top' ? 85 : 0), -90, 90) * rad;
     roll = (cam.roll_deg || 0) * rad;
@@ -1082,7 +1080,7 @@
 
   function show(data) {
     viewer = data?.viewer || data;
-    if (!ctx || !viewer?.latest) throw new ViewerError('No 3D data is available for this capture.');
+    if (!ctx || !viewer?.latest) throw Error('No 3D data is available for this capture.');
     makeModel(viewer.latest);
     GL.dirty = true;
 
@@ -1118,13 +1116,12 @@
   }
 
   const input = id('data-file');
-  id('choose-data')?.addEventListener('click', () => input?.click());
   if (input) input.onchange = async () => {
     if (!input.files[0]) return;
     try {
       show(JSON.parse(await input.files[0].text()));
     } catch (e) {
-      error(e instanceof ViewerError ? e.message : 'Could not read the capture data. Choose a valid BioBox Digital Twin JSON file.');
+      error(e.message);
     }
     input.value = '';
   };
@@ -1134,16 +1131,16 @@
     try {
       if (location.protocol === 'file:') {
         if (!embedded) {
-          throw new ViewerError('Choose digital_twin.json to open the saved capture.');
+          throw Error('Choose digital_twin.json to open the saved capture.');
         }
         show(JSON.parse(embedded));
       } else {
         const response = await fetch('digital_twin.json', {cache: 'no-store'});
-        if (!response.ok) throw new ViewerError('Could not load digital_twin.json. Choose the file to continue.');
+        if (!response.ok) throw Error('Could not load digital_twin.json.');
         show(await response.json());
       }
     } catch (e) {
-      error(e instanceof ViewerError ? e.message : 'Could not read the capture data. Choose a valid BioBox Digital Twin JSON file.');
+      error(e.message);
     }
   })();
 })();
