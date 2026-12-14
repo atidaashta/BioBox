@@ -29,7 +29,7 @@
   stage.append(reset);
   reset.hidden = true;
 
-  let leaves = [], blades = [], shoots = [], viewer;
+  let blades = [], shoots = [], viewer;
   let homePitch = 0, roll = 0, pitch = 0, yaw = 0;
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
@@ -64,32 +64,14 @@
     const halfWidth = Math.max(.025, width / 2);
     const centerX = (Math.min(...xs) + Math.max(...xs)) / 2 - origin[0];
 
-    // The measured blades, kept flat in the camera plane. They drive the leaf
-    // count, the leaf tray and the outline the grown plant has to fill.
-    leaves = rows.map(s => {
+    // Image regions provide the measurements used to build the model leaves.
+    const regions = rows.map(s => {
       const len = s.length, axisNorm = Math.hypot(...s.axis);
       const [ax, ay] = s.axis.map(v => v / axisNorm);
-      const [cx, cy] = s.center;
-      const n = s.profile.length - 1;
-
-      const ribs = s.profile.map((p, j) => {
-        const u = j / n;
-        const before = s.profile[Math.max(0, j - 1)], after = s.profile[Math.min(n, j + 1)];
-        const [lo, hi] = p.map((v, k) => .20 * before[k] + .60 * v + .20 * after[k]);
-        const mid = (lo + hi) / 2, half = j && j < n ? Math.max(0, (hi - lo) / 2) : 0;
-
-        return [-1, 0, 1].map(side => {
-          const offset = mid + half * side, along = (u - .5) * len;
-          const [lx, ly] = level([cx + ax * along - ay * offset, cy + ay * along + ax * offset]);
-          const up = origin[1] - ly;
-          return [lx - origin[0], up * cp, -up * sp];
-        });
-      });
-
       const [px, py] = level(s.center), [dx, dy] = level([ax, ay]);
       const half = Math.max(...s.profile.map(([lo, hi]) => hi - lo)) / 2;
       return {
-        ribs, len, half, area: s.visible_pixels || 0,
+        len, half, area: s.visible_pixels || 0,
         at: [px - origin[0], origin[1] - py], dir: [dx, -dy],
         rgb: s.rgb?.length === 3 ? s.rgb : [76, 119, 54]
       };
@@ -97,7 +79,7 @@
 
     const canopy = record.canopy || {};
     const extent = Math.max(canopy.width_px || 0, canopy.height_px || 0);
-    const grown = buildPlant(record.capture_identity || record.file_name || 'basil', {centerX, halfWidth, cp, sp, extent});
+    const grown = buildPlant(record.capture_identity || record.file_name || 'basil', regions, {centerX, halfWidth, cp, sp, extent});
     blades = grown.blades;
     shoots = grown.shoots;
 
@@ -137,15 +119,15 @@
   // the photo, so it is spread to give a rounded bush. Stems are grown from the
   // soil towards the leaf stalks (space colonisation), so they rise, branch and
   // curve like real shoots and carry each leaf on a short stalk.
-  function buildPlant(seed, frame) {
+  function buildPlant(seed, regions, frame) {
     const {centerX, halfWidth, cp, sp, extent} = frame;
     const rand = seeded(seed), jitter = k => (rand() - .5) * 2 * k;
     const halfDepth = halfWidth * .92;
-    const tops = leaves.map(l => l.at[1]), low = Math.min(0, ...tops), high = Math.max(...tops);
+    const tops = regions.map(l => l.at[1]), low = Math.min(0, ...tops), high = Math.max(...tops);
     const fromCamera = ([right, up, front]) => [right, up * cp + front * sp, -up * sp + front * cp];
     const toward = fromCamera([0, 0, 1]), sky = [0, 1, 0];
-    const typical = median(leaves.map(l => l.len)) || .05;
-    const palette = [0, 1, 2].map(k => median(leaves.map(l => l.rgb[k])));
+    const typical = median(regions.map(l => l.len)) || .05;
+    const palette = [0, 1, 2].map(k => median(regions.map(l => l.rgb[k])));
 
     // A measured patch can hold several overlapping leaves. It gets as many
     // basil-shaped leaves as it takes to cover its measured area.
@@ -159,7 +141,7 @@
 
     const blades = [];
     let counter = 0;
-    for (const m of leaves) {
+    for (const m of regions) {
       const {copies, len: shown} = plan(m);
       // How much of the blade the camera saw: wide outlines face the camera,
       // narrow ones were seen on edge.
@@ -827,9 +809,40 @@
     return true;
   }
 
+  function currentCamera() {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    function view([x, y, z]) {
+      const right = x * cy + z * sy, depth = z * cy - x * sy;
+      return [right, y * cp - depth * sp, y * sp + depth * cp];
+    }
+    function project(point) {
+      const [right, up, depth] = view(point);
+      return [right * cr + up * sr, right * sr - up * cr, depth];
+    }
+    return {cy, sy, cp, sp, cr, sr, view, project};
+  }
+
+  const leafLight = unit([-.35, .8, .55]);
+
+  function leafAppearance(leaf, view, line) {
+    const [left, right] = leaf.normals.map(n => {
+      let v = view(n);
+      const under = v[2] < 0;
+      if (under) v = times(v, -1);
+      const d = Math.max(0, dot(v, leafLight));
+      const light = (.8 + .34 * d) * leaf.ao;
+      return tones(under ? leaf.under : leaf.rgb, light, under ? 0 : .35 * d ** 3);
+    });
+    return {
+      left, right, width: line,
+      ink: color(leaf.rgb, .55 * leaf.ao), vein: color(leaf.rgb, 1.15 * leaf.ao)
+    };
+  }
+
   function paint() {
     queued = false;
-    if (!leaves.length || canvas.hidden) return;
+    if (!blades.length || canvas.hidden) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
 
@@ -846,24 +859,11 @@
     const t = clamp((performance.now() - started) / 380, 0, 1);
     size = mix(startSize, goal, t * t * (3 - 2 * t));
     const scale = Math.min(w * .47, h * .44) * zoom / span;
-    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const camera = currentCamera();
 
     function project([x, y, z], growth = 1) {
-      const right = (x * cy + z * sy) * growth;
-      const depth = (z * cy - x * sy) * growth, up = y * growth - midY;
-      const down = depth * sp - up * cp;
-      return [
-        w / 2 + (right * cr - down * sr) * scale,
-        h / 2 + (right * sr + down * cr) * scale,
-        up * sp + depth * cp
-      ];
-    }
-
-    // A direction as seen by the viewer: [right, up, towards the viewer].
-    function view([x, y, z]) {
-      const right = x * cy + z * sy, depth = z * cy - x * sy;
-      return [right, y * cp - depth * sp, y * sp + depth * cp];
+      const [right, down, depth] = camera.project([x * growth, y * growth - midY, z * growth]);
+      return [w / 2 + right * scale, h / 2 + down * scale, depth];
     }
 
     const queue = [];
@@ -889,7 +889,7 @@
       add(base, () => fill(base, color(potColor, .67)));
     }
 
-    if (renderGL({w, h, dpr, scale, cy, sy, cp, sp, cr, sr})) {
+    if (renderGL({w, h, dpr, scale, ...camera})) {
       if (t < 1 && size !== goal) redraw();
       return;
     }
@@ -917,7 +917,6 @@
     }
 
     const line = clamp(scale * .0016, .5, 1.5);
-    const sun = unit([-.35, .8, .55]);
 
     // A stem: a body stroke with a thin light streak, so it reads as round.
     function tube(pts, width) {
@@ -947,18 +946,7 @@
     for (const leaf of blades) {
       const ribs = leaf.ribs.map(r => r.map(p => project(p, size)));
       const stalk = leaf.petiole.map(p => project(p, size));
-      const [left, right] = leaf.normals.map(n => {
-        let v = view(n);
-        const under = v[2] < 0;
-        if (under) v = times(v, -1);
-        const d = Math.max(0, dot(v, sun));
-        const light = (.8 + .34 * d) * leaf.ao;
-        return tones(under ? leaf.under : leaf.rgb, light, under ? 0 : .35 * d ** 3);
-      });
-      const look = {
-        left, right, width: line,
-        ink: color(leaf.rgb, .55 * leaf.ao), vein: color(leaf.rgb, 1.15 * leaf.ao)
-      };
+      const look = leafAppearance(leaf, camera.view, line);
       behind(stalk, () => tube(stalk, Math.max(.7, .0022 * scale * size)));
       add(ribs.map(r => r[1]), () => drawLeaf(ctx, ribs, look));
     }
@@ -974,36 +962,67 @@
     }
   }
 
+  function leafThumbnail(leaf, camera) {
+    const tile = document.createElement('canvas');
+    tile.width = 104;
+    tile.height = 70;
+    const ribs = leaf.ribs.map(row => row.map(camera.project));
+    const points = ribs.flat();
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const scale = Math.min(88 / Math.max(.001, x1 - x0), 56 / Math.max(.001, y1 - y0));
+    const framed = ribs.map(row => row.map(([x, y, z]) => [
+      52 + (x - (x0 + x1) / 2) * scale, 35 + (y - (y0 + y1) / 2) * scale, z
+    ]));
+    const g = tile.getContext('2d');
+    g.lineCap = g.lineJoin = 'round';
+    drawLeaf(g, framed, leafAppearance(leaf, camera.view, 1.4));
+    return tile;
+  }
+
+  let tileObserver;
   function setTray(open) {
     if (tray) tray.hidden = !open;
     canvas.hidden = open;
     toggle?.setAttribute('aria-pressed', String(open));
-    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : 'Count leaves';
+    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : 'Model leaves';
 
-    if (open && list && !list.childElementCount) {
-      leaves.forEach((l, i) => {
-        const tile = document.createElement('canvas'), item = document.createElement('li');
-        tile.width = 104;
-        tile.height = 70;
-        const points = l.ribs.flat(), xs = points.map(p => p[0]);
-        const ys = points.map(p => p[1] * Math.cos(homePitch) - p[2] * Math.sin(homePitch));
-        const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-        const s = Math.min(88 / Math.max(.001, x1 - x0), 56 / Math.max(.001, y1 - y0));
-        const g = tile.getContext('2d'), rgb = richer(l.rgb, 1.15);
-        g.lineCap = g.lineJoin = 'round';
-
-        drawLeaf(g, l.ribs.map(r => r.map(([x, y, z]) => [
-          52 + (x - (x0 + x1) / 2) * s,
-          35 - (y * Math.cos(homePitch) - z * Math.sin(homePitch) - (y0 + y1) / 2) * s,
-          z
-        ])), {
-          left: tones(rgb, 1.02, .2), right: tones(rgb, .86), width: 1.4,
-          ink: color(rgb, .55), vein: color(rgb, 1.15)
-        });
-
-        item.append(tile, String(i + 1));
-        list.append(item);
-      });
+    tileObserver?.disconnect();
+    list?.replaceChildren();
+    if (open && list) {
+      const camera = currentCamera();
+      // Large captures can contain thousands of blades. Allocate a drawing
+      // surface only for tiles near the visible part of the list.
+      const drawTile = item => {
+        if (item.firstElementChild?.tagName === 'CANVAS') return;
+        const leaf = blades[Number(item.dataset.index)];
+        item.prepend(leafThumbnail(leaf, camera));
+      };
+      tileObserver = typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver(entries => {
+            for (const entry of entries) {
+              if (entry.target.parentElement !== list) continue;
+              if (entry.isIntersecting) drawTile(entry.target);
+              else entry.target.querySelector('canvas')?.remove();
+            }
+          }, {root: tray, rootMargin: '150px'})
+        : null;
+      const items = document.createDocumentFragment();
+      for (const index of blades.keys()) {
+        const item = document.createElement('li');
+        item.dataset.index = String(index);
+        // Keep the grid stable as canvases enter and leave the viewport.
+        item.style.gridTemplateRows = '53px auto';
+        item.style.alignItems = 'end';
+        const number = document.createElement('span');
+        number.textContent = String(index + 1);
+        number.style.gridRow = '2';
+        item.replaceChildren(number);
+        items.append(item);
+        if (tileObserver) tileObserver.observe(item);
+        else drawTile(item);
+      }
+      list.append(items);
     }
     redraw();
   }
@@ -1089,7 +1108,7 @@
     if (slider) slider.disabled = false;
     if (toggle) toggle.hidden = !tray;
     if (id('count-badge')) {
-      id('count-badge').textContent = (viewer.latest.count_estimated ? '≈' : '') + leaves.length;
+      id('count-badge').textContent = String(blades.length);
     }
     list?.replaceChildren();
 
