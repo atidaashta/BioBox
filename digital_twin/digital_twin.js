@@ -34,36 +34,49 @@
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
 
-  // Reviewed against the February 8 source photo. Indices refer to its saved contours.
+  // Photo-reviewed centres in the capture's normalised canopy coordinates.
+  // Match by position so sorting the saved outlines cannot reassign the review.
   const reviewedCapture = "3a04c26554c376fbd28ce0d372d6af01d797e0663bf71136a0427d417421ef81";
-  const reviewedIndices = [
-    0, 1, 2, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 19,
-    20, 22, 23, 26, 28, 29, 31, 32, 33, 35, 36, 37, 40, 44,
-    45, 49, 51, 56, 57, 58, 62, 66, 67, 71, 75, 76, 78, 79,
-    80, 88, 93, 96, 101, 102, 106, 113, 114, 117, 120, 121, 123, 126,
-    128, 129, 130, 138, 140, 143, 150, 153, 155, 159, 163, 169, 171, 185,
-    189, 196, 199, 206, 207, 211, 221, 224, 229, 230, 231, 232, 240, 245,
-    251, 252, 254, 255, 259, 261, 266, 267, 268, 270, 271, 280, 282, 283,
-    293, 296, 298, 310, 314, 326, 327, 328, 340,
-  ];
-  let material, maskPosition, loadVersion = 0;
-  let countLabel, frameImage, showPhoto = false;
-  const photoButton = document.createElement('button');
-  photoButton.type = 'button';
-  photoButton.style.cssText = reset.style.cssText + ';top:auto;bottom:12px';
-  photoButton.hidden = true;
-  stage.append(photoButton);
+  const reviewedCentres = new Set([
+    "-0.044316,-0.345585", "-0.287469,-0.331895", "0.001049,-0.330649", "-0.288558,-0.296081",
+    "-0.059539,-0.28706", "0.036716,-0.290571", "-0.326497,-0.282892", "-0.000672,-0.284773",
+    "0.309288,-0.255022", "0.368257,-0.260626", "-0.035193,-0.249129", "-0.380555,-0.239209",
+    "-0.150048,-0.240773", "-0.196265,-0.224031", "-0.04963,-0.218902", "-0.285111,-0.214018",
+    "-0.244234,-0.206035", "-0.075128,-0.198094", "0.110145,-0.202272", "-0.417417,-0.181521",
+    "-0.220907,-0.184315", "-0.176473,-0.176512", "0.024665,-0.184339", "0.410315,-0.182888",
+    "-0.366593,-0.167312", "-0.081306,-0.170441", "-0.269227,-0.160342", "-0.227206,-0.146417",
+    "-0.149692,-0.153838", "-0.087419,-0.143091", "-0.007905,-0.137731", "0.090941,-0.131834",
+    "0.278579,-0.132477", "-0.313001,-0.117863", "-0.349197,-0.112194", "-0.045449,-0.10702",
+    "0.371895,-0.112003", "0.247097,-0.098712", "-0.099779,-0.094671", "0.029699,-0.085188",
+    "-0.182144,-0.082321", "0.163384,-0.080616", "0.201903,-0.075757", "0.37002,-0.071949",
+    "-0.375402,-0.05326", "-0.081292,-0.050318", "-0.290896,-0.037741", "-0.162611,-0.035093",
+    "0.217077,-0.039451", "-0.265222,-0.015708", "-0.1872,-0.023567", "0.159947,-0.019454",
+    "-0.383771,-0.00627", "0.326213,-0.011401", "-0.439283,0.00236", "-0.227317,-0.001626",
+    "-0.090798,0.00407", "0.05722,0.003485", "0.107629,0.004471", "0.138121,0.014583",
+    "0.272252,0.00868", "0.450019,0.01159", "-0.368922,0.027177", "-0.324328,0.042068",
+    "-0.108748,0.043865", "0.161585,0.04345", "-0.471384,0.051338", "-0.008236,0.047219",
+    "0.047065,0.050406", "-0.443929,0.065628", "0.417737,0.070398", "-0.067905,0.084983",
+    "-0.397805,0.08534", "0.370304,0.092649", "0.467222,0.088829", "0.091968,0.101538",
+    "-0.307399,0.121016", "-0.059826,0.116739", "-0.43312,0.132491", "-0.343045,0.133477",
+    "-0.220741,0.128558", "-0.171918,0.131915", "0.125221,0.139537", "0.470555,0.148446",
+    "0.362581,0.1568", "0.428766,0.157152", "-0.022875,0.166651", "0.049003,0.16861",
+    "-0.413428,0.184991", "-0.255649,0.178091", "-0.378013,0.194564", "-0.289052,0.185718",
+    "-0.079248,0.189838", "0.134937,0.192958", "0.153162,0.186635", "-0.148946,0.206498",
+    "0.340336,0.210564", "0.398868,0.205855", "-0.295042,0.239933", "-0.013626,0.241672",
+    "0.149236,0.236081", "-0.150427,0.272185", "0.227091,0.267053", "0.371934,0.287592",
+    "0.416766,0.29001", "-0.335682,0.297377", "0.229323,0.32194"
+  ]);
 
   function makeModel(record) {
     const cam = record.camera || {}, rim = cam.rim || {};
-    const source = Array.isArray(record.leaves) ? record.leaves : [];
-    const reviewed = record.capture_identity === reviewedCapture && source.length === 341;
-    countLabel = reviewed ? 'Reviewed leaves' : record.count_estimated ? 'Leaf candidates' : 'Labelled leaves';
-    const rows = (reviewed ? reviewedIndices.map(i => source[i]) : source).filter(s => pair(s.center) && pair(s.axis) &&
+    const usable = (record.leaves || []).filter(s => s && pair(s.center) && pair(s.axis) &&
       Math.hypot(...s.axis) > 0 && Number.isFinite(s.length) && s.length > 0 &&
       Array.isArray(s.profile) && s.profile.length >= 3 && s.profile.every(pair));
 
-    if (!rows.length && !record.canopy?.masked_png) throw Error('No usable leaf outlines were found in this capture.');
+    const rows = record.capture_identity === reviewedCapture
+      ? usable.filter(s => reviewedCentres.has(s.center.join(',')))
+      : usable;
+    if (!rows.length) throw Error('No usable leaf outlines were found in this capture.');
 
     homePitch = clamp(cam.elevation_deg ?? (record.view === 'top' ? 85 : 0), -90, 90) * rad;
     roll = (cam.roll_deg || 0) * rad;
@@ -73,12 +86,6 @@
 
     const projectEnds = rows.flatMap(s => [-0.5, 0.5].map(k =>
       level(s.center.map((v, i) => v + k * s.axis[i] * s.length))));
-    const canopy = record.canopy;
-    if (canopy?.masked_png) {
-      const extent = Math.max(canopy.width_px, canopy.height_px);
-      for (const x of [-.5, .5]) for (const y of [-.5, .5])
-        projectEnds.push(level([x * canopy.width_px / extent, y * canopy.height_px / extent]));
-    }
     const xs = projectEnds.map(p => p[0]), ys = projectEnds.map(p => p[1]);
     const low = Math.max(...ys), high = Math.min(...ys);
     const width = Math.max(...xs) - Math.min(...xs);
@@ -93,45 +100,24 @@
     const halfWidth = Math.max(.025, width / 2);
     const centerX = (Math.min(...xs) + Math.max(...xs)) / 2 - origin[0];
 
-    // Anchor each surface to its own measured centre, axis and cross-sections.
-    // Only depth and stem paths have to be inferred from this camera view.
-    const fromView = (right, up, front) => [right, up * cp + front * sp, -up * sp + front * cp];
-    maskPosition = (x, y, depth) => {
-      const p = level([x, y]);
-      return fromView(p[0] - origin[0], origin[1] - p[1], depth);
-    };
-    const rand = seeded(record.capture_identity || record.file_name || 'basil');
-    blades = rows.map((row, i) => {
-      const [x, y] = level(row.center);
-      const axis = unit(level(row.axis));
-      const right = x - origin[0], up = origin[1] - y;
-      const edge = clamp((right - centerX) / halfWidth, -1, 1);
-      const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
-      const depth = halfWidth * .72 * Math.sqrt(1 - edge * edge) * layer;
-      const shape = {
-        center: fromView(right, up, depth),
-        along: fromView(axis[0], -axis[1], .28 * layer),
-        across: fromView(-axis[1], -axis[0], 0),
-        up: fromView(0, 0, 1),
-        profile: row.profile, len: row.length
+    // Image regions provide the measurements used to build the model leaves.
+    const regions = rows.map(s => {
+      const len = s.length, axisNorm = Math.hypot(...s.axis);
+      const [ax, ay] = s.axis.map(v => v / axisNorm);
+      const [px, py] = level(s.center), [dx, dy] = level([ax, ay]);
+      const half = Math.max(...s.profile.map(([lo, hi]) => hi - lo)) / 2;
+      return {
+        len, half,
+        at: [px - origin[0], origin[1] - py], dir: [dx, -dy],
+        rgb: s.rgb?.length === 3 ? s.rgb : [76, 119, 54]
       };
-      const ribs = row.profile.map((_, j) =>
-        [-1, 0, 1].map(k => leafPoint(shape, j / (row.profile.length - 1), k)));
-      shape.start = ribs[0][1];
-      const node = plus(shape.start, times(shape.along, -.16 * row.length));
-      const rgb = row.rgb?.length === 3 ? row.rgb : [76, 119, 54];
-      return {shape, ribs, len: row.length, rgb, under: between(rgb, [182, 198, 155], .22),
-        ao: 1, normals: [shape.up, shape.up], source: row,
-        petiole: [node, between(node, shape.start, .5), shape.start]};
     });
-    shoots = record.canopy?.masked_png ? [] : growStems(blades, {low: origin[1] - low, high: origin[1] - high, rand});
+
+    const grown = buildPlant(record.capture_identity || record.file_name || 'basil', regions, {centerX, halfWidth, cp, sp});
+    blades = grown.blades;
+    shoots = grown.shoots;
 
     const points = blades.flatMap(l => l.ribs.flat()).concat(shoots.flatMap(s => s.pts));
-    if (canopy?.masked_png) {
-      const extent = Math.max(canopy.width_px, canopy.height_px);
-      for (const x of [-.5, .5]) for (const y of [-.5, .5])
-        points.push(maskPosition(x * canopy.width_px / extent, y * canopy.height_px / extent, 0));
-    }
     const bottom = Math.min(-potHeight, ...points.map(p => p[1]));
     const top = Math.max(0, ...points.map(p => p[1]));
     midY = (top + bottom) / 2;
@@ -149,6 +135,88 @@
       t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
+  }
+
+  // Cartoon colours: a little more saturated than the photo, never grey.
+  function richer(rgb, amount = 1.35) {
+    const lum = .3 * rgb[0] + .59 * rgb[1] + .11 * rgb[2];
+    return rgb.map(v => clamp(lum + (v - lum) * amount, 0, 255));
+  }
+
+  const median = values => {
+    const s = [...values].sort((a, b) => a - b);
+    return s.length ? s[s.length >> 1] : 0;
+  };
+
+  // Rebuilds the captured plant as a growing basil. Every measured leaf keeps
+  // its position, direction and length in the photo; only the depth is not in
+  // the photo, so it is spread to give a rounded bush. Stems are grown from the
+  // soil towards the leaf stalks (space colonisation), so they rise, branch and
+  // curve like real shoots and carry each leaf on a short stalk.
+  function buildPlant(seed, regions, frame) {
+    const {centerX, halfWidth, cp, sp} = frame;
+    const rand = seeded(seed), jitter = k => (rand() - .5) * 2 * k;
+    const halfDepth = halfWidth * .92;
+    const tops = regions.map(l => l.at[1]), low = Math.min(0, ...tops), high = Math.max(...tops);
+    const fromCamera = ([right, up, front]) => [right, up * cp + front * sp, -up * sp + front * cp];
+    const toward = fromCamera([0, 0, 1]), sky = [0, 1, 0];
+    const typical = median(regions.map(l => l.len)) || .05;
+    const palette = [0, 1, 2].map(k => median(regions.map(l => l.rgb[k])));
+
+    const blades = [];
+    for (const [i, m] of regions.entries()) {
+      const dir = m.dir, at = m.at;
+      const faceOn = clamp(m.half / Math.max(1e-6, .23 * m.len), .25, 1);
+      // Depth: deepest in the middle of the canopy, layered front to back.
+      const nx = (at[0] - centerX) / halfWidth, ny = 2 * (at[1] - low) / Math.max(.01, high - low) - 1;
+      const shell = Math.sqrt(Math.max(.05, 1 - nx * nx)) * Math.sqrt(Math.max(.2, 1 - .6 * ny * ny));
+      const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
+      const front = halfDepth * shell * layer;
+
+      // Leaves lean outwards into depth as they do around a real bush; the
+      // length seen from the capture camera stays as measured.
+      const lean = clamp(1.05 * front / halfDepth + jitter(.35), -1, 1);
+      const forward = unit(fromCamera([dir[0], dir[1], lean]));
+      const len = m.len * Math.hypot(1, lean);
+      const centre = fromCamera([at[0], at[1], front]);
+      const outward = unit([centre[0], 0, centre[2]]);
+      const facing = unit(plus(plus(times(toward, .12 + .38 * faceOn), times(sky, .8)), times(outward, .6)));
+      const height = clamp((at[1] - low) / Math.max(.01, high - low), 0, 1);
+      const leaf = blade(plus(centre, times(forward, -.5 * len)), {
+        forward, len, facing, rand, young: .35 * height * height,
+        half: clamp(m.half, .17 * len, .24 * len)
+      });
+      leaf.tint = richer(between(m.rgb, palette, .45), 1.18);
+      leaf.height = height;
+      blades.push(leaf);
+    }
+
+    const shoots = growStems(blades, {low, high, rand});
+
+    // Colour and soft shading: tips light and fresh, older leaves deeper green,
+    // leaves inside the bush darker because less light reaches them.
+    const centres = blades.map(l => plus(l.shape.start, times(l.shape.forward, .5 * l.len)));
+    const reach = 2.2 * typical;
+    const cover = centres.map((p, i) => {
+      let sum = 0;
+      for (let j = 0; j < centres.length; j++) {
+        if (j === i) continue;
+        const d = plus(centres[j], times(p, -1)), r2 = dot(d, d);
+        if (r2 > reach * reach) continue;
+        const above = d[1] / Math.sqrt(r2 + 1e-9);
+        sum += (blades[j].len / typical) ** 2 * (.45 + .55 * Math.max(0, above)) * Math.exp(-r2 / (reach * reach * .35));
+      }
+      return sum;
+    });
+    const quiet = median(cover), busy = Math.max(quiet + 1e-6, [...cover].sort((a, b) => a - b)[Math.floor(cover.length * .95)]);
+    blades.forEach((leaf, i) => {
+      const young = leaf.shape.young;
+      leaf.rgb = between(between(leaf.tint, [150, 184, 92], .3 * young), [96, 132, 66], .22 * (1 - leaf.height))
+        .map(v => clamp(v * (.94 + .12 * rand()), 0, 255));
+      leaf.under = between(leaf.rgb, [196, 210, 176], .38);
+      leaf.ao = clamp(1 - .5 * (cover[i] - quiet * .6) / (busy - quiet * .6), .45, 1);
+    });
+    return {blades, shoots};
   }
 
   // Space colonisation: stems start in the soil and repeatedly grow one short
@@ -268,15 +336,47 @@
     return list;
   }
 
-  // The measured left and right edges keep their positions in the capture view.
-  function leafPoint(shape, u, k) {
-    const index = u * (shape.profile.length - 1);
-    const [left, right] = between(shape.profile[Math.floor(index)],
-      shape.profile[Math.ceil(index)], index % 1);
-    const offset = mix(left, right, (k + 1) / 2);
-    const fold = .12 * (right - left) * (1 - Math.abs(k));
-    return plus(shape.center, plus(times(shape.along, (u - .5) * shape.len),
-      plus(times(shape.across, offset), times(shape.up, fold))));
+  // The surface of one leaf. u runs from the base (0) to the tip (1), k across
+  // from one edge (-1) over the midrib (0) to the other edge (1). Basil leaves
+  // are ovate with a pointed tip, folded along the midrib, with edges rolled
+  // slightly down, a gentle arch that droops towards the tip and a little twist.
+  function leafPoint(s, u, k) {
+    const w = s.half * Math.max(0, Math.sin(pi * u ** .62)) ** .9;
+    const across = k * w;
+    const lift = s.fold * Math.abs(across) * (1 - .45 * u) - s.curl * w * k ** 4;
+    const spine = s.arch * s.len * Math.sin(pi * u) - s.droop * s.len * u * u;
+    const ripple = .012 * s.len * Math.sin(u * 11 + k * 2.5 + s.wave) * Math.abs(k);
+    const a = s.twist * u, c = Math.cos(a), sn = Math.sin(a);
+    return plus(s.start, plus(times(s.forward, u * s.len),
+      plus(times(s.side, across * c - lift * sn), times(s.up, spine + across * sn + lift * c + ripple))));
+  }
+
+  // One basil leaf starting at `start` along `forward`; its upper side turns
+  // towards `facing`.
+  function blade(start, {forward, len, half, facing, rand, young = 0}) {
+    let up = plus(facing, times(forward, -dot(facing, forward)));
+    if (Math.hypot(...up) < 1e-3) up = cross(forward, Math.abs(forward[0]) < .9 ? [1, 0, 0] : [0, 0, 1]);
+    up = unit(up);
+    const roll = (rand() - .5) * .5;
+    let side = cross(forward, up);
+    [side, up] = [plus(times(side, Math.cos(roll)), times(up, Math.sin(roll))),
+      plus(times(up, Math.cos(roll)), times(side, -Math.sin(roll)))];
+
+    const shape = {
+      start, forward, side, up, len, half, young,
+      fold: (.2 + .22 * rand()) * (1 + .8 * young),
+      curl: (.08 + .12 * rand()) * (1 - .6 * young),
+      arch: .04 + .06 * rand(),
+      droop: (.08 + .24 * rand()) * (1 - .7 * young),
+      twist: (rand() - .5) * .7,
+      wave: rand() * 6
+    };
+    const ribs = Array.from({length: 13}, (_, j) => [-1, 0, 1].map(k => leafPoint(shape, j / 12, k)));
+    const node = plus(start, plus(times(forward, -.24 * len), times(up, -.05 * len)));
+    return {
+      ribs, len, shape, petiole: [node, between(node, start, .5), start],
+      normals: [unit(plus(up, times(side, shape.fold))), unit(plus(up, times(side, -shape.fold)))]
+    };
   }
 
   function stroke(g, pts, ink, thickness) {
@@ -387,7 +487,7 @@
   const FRAGMENT = `#version 300 es
     precision highp float; precision highp sampler2DShadow;
     in vec3 vPos, vNormal, vColor; in vec2 vUv; in float vKind, vAo; in vec4 vLight;
-    uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel, uRim, uGround; uniform sampler2D uPhoto; uniform bool uTextured, uCaptureView;
+    uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel, uRim, uGround;
     out vec4 outColor;
     const vec2 DISK[12] = vec2[](vec2(-.326,-.406), vec2(-.840,-.074), vec2(-.696,.457), vec2(-.203,.621),
       vec2(.962,-.195), vec2(.473,-.480), vec2(.519,.767), vec2(.185,-.893), vec2(.507,.064),
@@ -419,7 +519,6 @@
     vec3 aces(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
 
     void main() {
-      if (uTextured && uCaptureView && vKind > .5 && vKind < 1.5) discard;
       if (vKind > 3.5) {
         if (uGround <= 0.) discard;
         // The table only receives the plant's shadow and a soft contact shadow.
@@ -435,16 +534,6 @@
       vec3 base = linear(vColor) * (vKind < 1.5 ? .78 : 1.);
       float ao = vAo, sh = shadow(2.5);
       vec3 colour;
-      if (vKind < .5 && uTextured) {
-        vec4 sampleColor = texture(uPhoto, vUv);
-        if (sampleColor.a < .5) discard;
-        // Keep the captured colour, adding soft surface lighting as the view turns.
-        float diffuse = max(dot(N, L), 0.);
-        float highlight = pow(max(dot(N, normalize(L + V)), 0.), 24.);
-        vec3 lit = sampleColor.rgb * (.76 + .23 * diffuse + .10 * sh) + .045 * highlight * sh;
-        outColor = vec4(clamp(lit, 0., 1.), 1.);
-        return;
-      }
       if (vKind < .5) {
         float u = vUv.x, v = abs(vUv.y);
         // Fine bumps between the veins, from the surface gradient of the quilt pattern.
@@ -497,16 +586,12 @@
     }`;
 
   const DEPTH_VERTEX = `#version 300 es
-    in vec3 aPos; in float aKind; in vec2 aUv; uniform mat4 uLight; uniform float uGrowth;
-    out vec2 vUv; out float vKind;
+    in vec3 aPos; in float aKind; uniform mat4 uLight; uniform float uGrowth;
     void main() {
-      vUv = aUv; vKind = aKind;
       gl_Position = aKind > 3.5 ? vec4(2., 2., 2., 1.) : uLight * vec4(aKind < 1.5 ? aPos * uGrowth : aPos, 1.0);
     }`;
   const DEPTH_FRAGMENT = `#version 300 es
-    precision mediump float;
-    in vec2 vUv; in float vKind; uniform sampler2D uPhoto; uniform bool uTextured;
-    void main() { if (uTextured && vKind < .5 && texture(uPhoto, vUv).a < .5) discard; }`;
+    precision mediump float; void main() {}`;
 
   function setupGL() {
     const surface = document.createElement('canvas');
@@ -534,20 +619,13 @@
       [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) {
       gl.texParameteri(gl.TEXTURE_2D, k, v);
     }
-    const photo = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, photo);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
-    gl.activeTexture(gl.TEXTURE0);
     const frame = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     Object.assign(GL, {surface, gl, size, depth, frame,
       main: program(VERTEX, FRAGMENT), shadow: program(DEPTH_VERTEX, DEPTH_FRAGMENT),
-      vao: gl.createVertexArray(), vertices: gl.createBuffer(), indices: gl.createBuffer(), photo});
+      vao: gl.createVertexArray(), vertices: gl.createBuffer(), indices: gl.createBuffer()});
   }
 
   // One interleaved vertex list: position, normal, sRGB colour, uv, kind, ambient.
@@ -567,60 +645,18 @@
       }
     };
 
-    // Each cut-out becomes its own curved mesh. A texture atlas preserves the
-    // real leaf edges, holes, colours and the one-pixel/one-region ownership.
-    if (material) {
-      const max = GL.gl.getParameter(GL.gl.MAX_TEXTURE_SIZE);
-      const atlasWidth = Math.min(max, 2048);
-      let x = 1, y = 1, rowHeight = 0;
-      for (const patch of material.pieces) {
-        const {width, height} = patch.tile;
-        if (width + 2 > atlasWidth) throw Error('Foliage texture exceeds GPU limit');
-        if (x + width + 1 > atlasWidth) { y += rowHeight + 2; x = 1; rowHeight = 0; }
-        patch.atlas = [x, y];
-        x += width + 2;
-        rowHeight = Math.max(rowHeight, height);
-      }
-      const atlasHeight = y + rowHeight + 1;
-      if (atlasHeight > max) throw Error('Foliage texture exceeds GPU limit');
-      const atlas = document.createElement('canvas');
-      atlas.width = atlasWidth; atlas.height = atlasHeight;
-      const g = atlas.getContext('2d');
-      for (const patch of material.pieces) {
-        const [x, y] = patch.atlas, {tile, point} = patch;
-        g.drawImage(tile, x, y);
-        const rows = 7, cols = 7;
-        grid(rows, cols, (j, i) => {
-          const u = i / (cols - 1), v = j / (rows - 1), e = .005;
-          const du = plus(point(Math.min(1, u + e), v), times(point(Math.max(0, u - e), v), -1));
-          const dv = plus(point(u, Math.min(1, v + e)), times(point(u, Math.max(0, v - e)), -1));
-          vertex(point(u, v), unit(cross(dv, du)), [1, 1, 1],
-            [(x + u * tile.width) / atlasWidth, (y + v * tile.height) / atlasHeight], 0, 1);
-        });
-      }
-      const gl = GL.gl;
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, GL.photo);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
-    } else {
-      // Leaves: the curved, folded blade from leafPoint, darker near the stalk.
-      for (const leaf of blades) {
-        const s = leaf.shape, rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
-        grid(rows, cols, (j, i) => {
-          const u = j / (rows - 1), k = i / (cols - 1) * 2 - 1, e = .02;
-          const du = plus(leafPoint(s, Math.min(1, u + e), k), times(leafPoint(s, Math.max(0, u - e), k), -1));
-          const dk = plus(leafPoint(s, u, Math.min(1, k + e)), times(leafPoint(s, u, Math.max(-1, k - e)), -1));
-          let n = cross(du, dk);
-          n = Math.hypot(...n) < 1e-12 ? s.up : unit(n);
-          if (dot(n, s.up) < 0) n = times(n, -1);
-          vertex(leafPoint(s, u, k), n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
-        });
-      }
+    // Leaves: the curved, folded blade from leafPoint, darker near the stalk.
+    for (const leaf of blades) {
+      const s = leaf.shape, rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
+      grid(rows, cols, (j, i) => {
+        const u = j / (rows - 1), k = i / (cols - 1) * 2 - 1, e = .02;
+        const du = plus(leafPoint(s, Math.min(1, u + e), k), times(leafPoint(s, Math.max(0, u - e), k), -1));
+        const dk = plus(leafPoint(s, u, Math.min(1, k + e)), times(leafPoint(s, u, Math.max(-1, k - e)), -1));
+        let n = cross(du, dk);
+        n = Math.hypot(...n) < 1e-12 ? s.up : unit(n);
+        if (dot(n, s.up) < 0) n = times(n, -1);
+        vertex(leafPoint(s, u, k), n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
+      });
     }
 
     // Stems and leaf stalks: round tubes that taper with the load they carry.
@@ -721,8 +757,6 @@
       GL.surface.width = width;
       GL.surface.height = height;
     }
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, GL.photo);
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(GL.vao);
@@ -731,8 +765,6 @@
     gl.viewport(0, 0, GL.size, GL.size);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(GL.shadow);
-    gl.uniform1i(gl.getUniformLocation(GL.shadow, 'uPhoto'), 1);
-    gl.uniform1i(gl.getUniformLocation(GL.shadow, 'uTextured'), Boolean(material));
     gl.uniformMatrix4fv(gl.getUniformLocation(GL.shadow, 'uLight'), false, light);
     gl.uniform1f(gl.getUniformLocation(GL.shadow, 'uGrowth'), size);
     gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -746,9 +778,6 @@
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const p = GL.main, at = name => gl.getUniformLocation(p, name);
     gl.useProgram(p);
-    gl.uniform1i(at('uPhoto'), 1);
-    gl.uniform1i(at('uTextured'), Boolean(material));
-    gl.uniform1i(at('uCaptureView'), Math.abs(Math.sin(yaw / 2)) < 1e-8 && Math.abs(pitch - homePitch) < 1e-8);
     gl.uniformMatrix4fv(at('uView'), false, matrix(clip));
     gl.uniformMatrix4fv(at('uLight'), false, light);
     gl.uniform1f(at('uGrowth'), size);
@@ -801,152 +830,9 @@
     };
   }
 
-  // Partition the actual foreground. Each source pixel is assigned once, even
-  // where two reviewed outlines overlap. Unassigned foliage stays uncounted.
-  function maskMaterial(image, canopy, leaves) {
-    const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
-    const extent = Math.max(canopy.width_px, canopy.height_px);
-    const dx = canopy.width_px / extent / w, dy = canopy.height_px / extent / h;
-    const surface = (width, height) => {
-      const tile = document.createElement('canvas');
-      tile.width = width; tile.height = height;
-      return tile;
-    };
-    const remainder = surface(w, h);
-    const g = remainder.getContext('2d', {willReadFrequently: true});
-    g.drawImage(image, 0, 0);
-    const pixels = g.getImageData(0, 0, w, h);
-    let alphaSum = 0;
-    for (let i = 3; i < pixels.data.length; i += 4) alphaSum += pixels.data[i];
-    const areaPx = alphaSum / 255 * canopy.width_px * canopy.height_px / (w * h);
-    const pieces = [];
-    const rand = seeded(viewer.latest.capture_identity || viewer.latest.file_name || 'plant');
-    function piece(tile, x, y, row, neighbour) {
-      const unitX = (x + tile.width / 2) / w * 2 - 1;
-      const unitY = (y + tile.height / 2) / h;
-      // The spread in depth is bounded by the observed canopy width and pot.
-      // Position and shape in the camera plane always come from the photo.
-      const envelope = Math.min(.48 * w * dx, 1.52 * radius);
-      const shell = Math.sqrt(Math.max(.06, 1 - unitX * unitX)) * (.70 + .30 * Math.sin(pi * unitY));
-      const centreDepth = (rand() * 2 - 1) * envelope * shell;
-      const axis = row && pair(row.axis) ? unit(row.axis) : [Math.cos(unitY * 12), Math.sin(unitY * 12)];
-      const slopeX = (rand() < .5 ? -1 : 1) * (1.20 + 2.00 * rand());
-      const slopeY = (rand() - .5) * 1.35;
-      const bend = Math.max(tile.width * dx, tile.height * dy) * (.09 + .12 * rand());
-      function point(u, v) {
-        if (neighbour) {
-          // Unclassified pieces follow nearby photographed foliage instead of
-          // floating as independent pieces at unrelated depths.
-          return neighbour.point((x + u * tile.width - neighbour.x) / neighbour.tile.width,
-            (y + v * tile.height - neighbour.y) / neighbour.tile.height);
-        }
-        const alongX = (u - .5) * tile.width * dx, alongY = (v - .5) * tile.height * dy;
-        const leafAlong = alongX * axis[0] + alongY * axis[1];
-        const across = -alongX * axis[1] + alongY * axis[0];
-        const xx = (x + u * tile.width - w / 2) * dx, yy = (y + v * tile.height - h / 2) * dy;
-        const cap = envelope * Math.sqrt(Math.max(.035, 1 - (xx / (w * dx / 2)) ** 2));
-        const depth = clamp(centreDepth + slopeX * alongX + slopeY * alongY + .12 * (leafAlong - across)
-          + bend * Math.sin(pi * u) * Math.sin(pi * v), -cap, cap);
-        return maskPosition(xx, yy, depth);
-      }
-      const corners = [point(0, 0), point(1, 0), point(0, 1)];
-      const patch = {tile, corners, point, x, y};
-      pieces.push(patch);
-      return patch;
-    }
-
-    const selected = new Set(leaves.map(leaf => leaf.source));
-    const regions = leaves.concat((viewer.latest.leaves || []).filter(row => !selected.has(row)).map(source => ({source})));
-    for (const leaf of regions) {
-      const rings = (leaf.source.rings_q || []).filter(r => r.length >= 6 && r.length % 2 === 0);
-      if (!rings.length || !(canopy.units > 0)) continue;
-      const outline = rings.map(r => {
-        const points = [];
-        for (let j = 0; j < r.length; j += 2)
-          points.push([w / 2 + r[j] / canopy.units / dx, h / 2 + r[j + 1] / canopy.units / dy]);
-        return points;
-      });
-      const coords = outline.flat();
-      const xx = coords.map(p => p[0]), yy = coords.map(p => p[1]);
-      const x = Math.max(0, Math.floor(Math.min(...xx))), y = Math.max(0, Math.floor(Math.min(...yy)));
-      const width = Math.min(w, Math.ceil(Math.max(...xx))) - x;
-      const height = Math.min(h, Math.ceil(Math.max(...yy))) - y;
-      if (width < 1 || height < 1) continue;
-      const tile = surface(width, height), t = tile.getContext('2d', {willReadFrequently: true});
-      t.beginPath();
-      for (const ring of outline) {
-        ring.forEach(([u, v], j) => { if (j) t.lineTo(u - x, v - y); else t.moveTo(u - x, v - y); });
-        t.closePath();
-      }
-      t.fill('evenodd');
-      const cut = t.getImageData(0, 0, width, height);
-      let occupied = false;
-      for (let v = 0; v < height; v++) for (let u = 0; u < width; u++) {
-        const dst = 4 * (v * width + u), src = 4 * ((y + v) * w + x + u);
-        if (cut.data[dst + 3] < 128 || !pixels.data[src + 3]) { cut.data[dst + 3] = 0; continue; }
-        cut.data.set(pixels.data.subarray(src, src + 4), dst);
-        pixels.data[src + 3] = 0;
-        occupied = true;
-      }
-      if (!occupied) continue;
-      t.putImageData(cut, 0, 0);
-      leaf.patch = piece(tile, x, y, leaf.source);
-    }
-    g.putImageData(pixels, 0, 0);
-    // Preserve the remaining photographed foreground in small patches. It is
-    // part of the visible canopy, but is not assigned another leaf number.
-    const contourPieces = pieces.slice();
-    const step = Math.max(12, Math.round(w / 26));
-    for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
-      const width = Math.min(step, w - x), height = Math.min(step, h - y);
-      let occupied = false;
-      for (let v = y; v < y + height && !occupied; v++) for (let u = x; u < x + width; u++)
-        if (pixels.data[(v * w + u) * 4 + 3]) { occupied = true; break; }
-      if (!occupied) continue;
-      const tile = surface(width, height);
-      tile.getContext('2d').drawImage(remainder, x, y, width, height, 0, 0, width, height);
-      let neighbour, best = (2 * step) ** 2;
-      for (const patch of contourPieces) {
-        const cx = clamp(x + width / 2, patch.x, patch.x + patch.tile.width);
-        const cy = clamp(y + height / 2, patch.y, patch.y + patch.tile.height);
-        const gap = (cx - x - width / 2) ** 2 + (cy - y - height / 2) ** 2;
-        if (gap < best) { neighbour = patch; best = gap; }
-      }
-      piece(tile, x, y, undefined, neighbour);
-    }
-    const corners = [[0, 0], [w, 0], [0, h]].map(([x, y]) =>
-      maskPosition((x - w / 2) * dx, (y - h / 2) * dy, 0));
-    return {pieces, areaPx, front: {tile: image, corners}};
-  }
-
-  function queuePatch(patch, project, add, g) {
-    const tile = patch.tile, divisions = clamp(Math.ceil(Math.max(tile.width, tile.height) / 30), 2, 5);
-    const points = Array.from({length: divisions + 1}, (_, j) =>
-      Array.from({length: divisions + 1}, (_, i) => project(patch.point(i / divisions, j / divisions))));
-    const sw = tile.width / divisions, sh = tile.height / divisions;
-    function triangle(a, b, c, x, y, flipped) {
-      add([a, b, c], () => {
-        const sx = flipped ? -sw : sw, sy = flipped ? -sh : sh;
-        const ux = (b[0] - a[0]) / sx, uy = (b[1] - a[1]) / sx;
-        const vx = (c[0] - a[0]) / sy, vy = (c[1] - a[1]) / sy;
-        if (Math.abs(ux * vy - uy * vx) < 1e-10) return;
-        g.save();
-        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.closePath(); g.clip();
-        g.transform(ux, uy, vx, vy, a[0] - ux * x - vx * y, a[1] - uy * x - vy * y);
-        g.drawImage(tile, 0, 0);
-        g.restore();
-      });
-    }
-    for (let j = 0; j < divisions; j++) for (let i = 0; i < divisions; i++) {
-      const a = points[j][i], b = points[j][i+1], c = points[j+1][i], d = points[j+1][i+1];
-      triangle(a, b, c, i * sw, j * sh, false);
-      triangle(d, c, b, (i+1) * sw, (j+1) * sh, true);
-    }
-  }
-
   function paint() {
     queued = false;
-    if ((!material && !blades.length) || canvas.hidden) return;
+    if (!blades.length || canvas.hidden) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
 
@@ -959,8 +845,6 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.lineCap = ctx.lineJoin = 'round';
-
-    if (showPhoto && frameImage) { drawPhoto(w, h); return; }
 
     const t = clamp((performance.now() - started) / 380, 0, 1);
     size = mix(startSize, goal, t * t * (3 - 2 * t));
@@ -1022,40 +906,6 @@
       }
     }
 
-    if (material) {
-      const frontView = Math.abs(Math.sin(yaw / 2)) < 1e-8 && Math.abs(pitch - homePitch) < 1e-8;
-      if (frontView) {
-        queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
-        const [a,b,c] = material.front.corners.map(p => project(p, size));
-        const image = material.front.tile;
-        ctx.save();
-        ctx.transform((b[0]-a[0])/image.width,(b[1]-a[1])/image.width,
-          (c[0]-a[0])/image.height,(c[1]-a[1])/image.height,a[0],a[1]);
-        ctx.drawImage(image,0,0);
-        ctx.restore();
-      } else {
-        for (const shoot of shoots) {
-          const pts = shoot.pts.map(p => project(p, size));
-          add(pts, () => {
-            ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-            for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
-            ctx.strokeStyle = '#678943'; ctx.lineWidth = Math.max(.5, shoot.r * scale * size * 1.5); ctx.stroke();
-          });
-        }
-        for (const leaf of blades) {
-          const pts = leaf.petiole.map(p => project(p, size));
-          add(pts, () => {
-            ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]);
-            ctx.strokeStyle = '#75944c'; ctx.lineWidth = Math.max(.4, .0015 * scale * size); ctx.stroke();
-          });
-        }
-        for (const patch of material.pieces) queuePatch(patch, p => project(p, size), add, ctx);
-        queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
-      }
-      if (t < 1 && size !== goal) redraw();
-      return;
-    }
-
     const line = clamp(scale * .0016, .5, 1.5);
 
     // A stem: a body stroke with a thin light streak, so it reads as round.
@@ -1106,23 +956,6 @@
     const tile = document.createElement('canvas');
     tile.width = 104;
     tile.height = 70;
-    if (leaf.patch) {
-      const patch = leaf.patch;
-      const pts = Array.from({length: 7}, (_, j) =>
-        Array.from({length: 7}, (_, i) => camera.project(patch.point(i / 6, j / 6)))).flat();
-      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
-      const scale = Math.min(88 / Math.max(.001, w), 56 / Math.max(.001, h));
-      const project = p => {
-        const [x, y, z] = camera.project(p);
-        return [52 + (x - Math.min(...xs) - w / 2) * scale,
-          35 + (y - Math.min(...ys) - h / 2) * scale, z];
-      };
-      const queue = [];
-      queuePatch(patch, project, (pts, draw) => queue.push({z: pts.reduce((sum,p) => sum+p[2],0)/3,draw}), tile.getContext('2d'));
-      queue.sort((a,b) => a.z-b.z).forEach(item => item.draw());
-      return tile;
-    }
     const ribs = leaf.ribs.map(row => row.map(camera.project));
     const points = ribs.flat();
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
@@ -1141,9 +974,8 @@
   function setTray(open) {
     if (tray) tray.hidden = !open;
     canvas.hidden = open;
-    photoButton.hidden = open || !frameImage;
     toggle?.setAttribute('aria-pressed', String(open));
-    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : countLabel;
+    if (id('count-text')) id('count-text').textContent = open ? 'Back to plant' : 'Model leaves';
 
     tileObserver?.disconnect();
     list?.replaceChildren();
@@ -1199,73 +1031,10 @@
       text.textContent = day
         ? 'Day +' + day + ' · projected leaf area ' + percent(day * rate)
         : 'Capture day';
-      if (material) {
-        const area = Math.round(material.areaPx * areaRatio).toLocaleString('en-GB');
-        text.textContent += ' · ' + (day ? '' : 'mask area ') + area + ' px';
-      }
       if (Number.isFinite(rate)) text.textContent += ' · ' + percent(rate) + '/day';
       if (slider?.disabled) text.textContent += ' · forecast unavailable';
     }
-    showPhoto = false;
-    photoButton.textContent = 'Source photo';
     redraw();
-  }
-
-  function loadPhoto(record) {
-    const frame = record.canopy?.frame;
-    frameImage = null;
-    photoButton.hidden = true;
-    if (!frame?.data || !Array.isArray(frame.rect) || !(frame.rect[2] > 0 && frame.rect[3] > 0)) return;
-    const img = new Image();
-    img.onload = () => {
-      if (viewer.latest !== record) return;
-      frameImage = img;
-      photoButton.hidden = !canvas || canvas.hidden;
-      redraw();
-    };
-    img.src = 'data:' + frame.mime + ';base64,' + frame.data;
-  }
-
-  photoButton.onclick = () => {
-    if (!frameImage) return;
-    if (!showPhoto) {
-      if (slider) slider.value = '0';
-      updateDay();
-      showPhoto = true;
-    } else showPhoto = false;
-    photoButton.textContent = showPhoto ? 'Back to model' : 'Source photo';
-    redraw();
-  };
-
-  function drawPhoto(w, h) {
-    const canopy = viewer.latest.canopy, [x, y, width, height] = canopy.frame.rect;
-    const scale = Math.min(w / width, h / height);
-    const left = (w - width * scale) / 2, top = (h - height * scale) / 2;
-    ctx.drawImage(frameImage, left, top, width * scale, height * scale);
-    const px = v => left + (v - x) * scale, py = v => top + (v - y) * scale;
-    ctx.strokeStyle = '#008fa6';
-    ctx.lineWidth = 1;
-    for (const [i, leaf] of blades.entries()) {
-      if (canopy.units > 0) for (const ring of leaf.source.rings_q || []) {
-        ctx.beginPath();
-        for (let j = 0; j + 1 < ring.length; j += 2) {
-          const u = px(ring[j] / canopy.units), v = py(ring[j+1] / canopy.units);
-          if (j === 0) ctx.moveTo(u, v); else ctx.lineTo(u, v);
-        }
-        ctx.closePath();
-        ctx.stroke();
-      }
-      const [cx, cy] = leaf.source.center;
-      ctx.save();
-      ctx.font = 'bold 9px system-ui';
-      ctx.textAlign = 'center';
-      ctx.strokeStyle = '#12312e';
-      ctx.lineWidth = 2;
-      ctx.strokeText(String(i + 1), px(cx), py(cy));
-      ctx.fillStyle = 'white';
-      ctx.fillText(String(i + 1), px(cx), py(cy));
-      ctx.restore();
-    }
   }
 
   function home() {
@@ -1285,7 +1054,7 @@
   if (toggle && tray) toggle.onclick = () => setTray(tray.hidden);
 
   canvas.onpointerdown = e => {
-    if (showPhoto || e.button !== 0 || drag) return;
+    if (e.button !== 0 || drag) return;
     drag = [e.pointerId, e.clientX, e.clientY];
     canvas.setPointerCapture(e.pointerId);
   };
@@ -1309,7 +1078,6 @@
   }, {passive: false});
 
   canvas.onkeydown = e => {
-    if (showPhoto && e.key !== 'Home') return;
     if (e.key === 'Home') home();
     else if (e.key === 'ArrowLeft') yaw -= .12;
     else if (e.key === 'ArrowRight') yaw += .12;
@@ -1322,52 +1090,10 @@
 
   new ResizeObserver(redraw).observe(stage);
 
-  async function show(data) {
-    const version = ++loadVersion;
-    canvas.hidden = true;
-    if (tray) tray.hidden = true;
-    if (toggle) toggle.hidden = true;
-    if (slider) slider.disabled = true;
-    reset.hidden = true;
-    photoButton.hidden = true;
-    frameImage = null;
-    material = null;
+  function show(data) {
     viewer = data?.viewer || data;
     if (!ctx || !viewer?.latest) throw Error('No 3D data is available for this capture.');
     makeModel(viewer.latest);
-    const canopy = viewer.latest.canopy;
-    if (canopy?.masked_png) {
-      if (!(canopy.width_px > 0 && canopy.height_px > 0)) throw Error('The saved mask dimensions are missing.');
-      const img = new Image();
-      img.src = canopy.masked_png.startsWith('data:') ? canopy.masked_png : 'data:image/png;base64,' + canopy.masked_png;
-      try { await img.decode(); }
-      catch { if (version === loadVersion) throw Error('Could not read the mask for this capture.'); }
-      if (version !== loadVersion) return;
-      material = maskMaterial(img, canopy, blades);
-      blades = blades.filter(leaf => leaf.patch);
-      for (const leaf of blades) {
-        const {point, tile} = leaf.patch, axis = unit(leaf.source.axis);
-        // Choose the attachment at the end of the photographed major axis.
-        const offset = Math.min(.45, leaf.len / (2 * Math.max(.001, tile.width / Math.max(canopy.width_px, canopy.height_px))));
-        const u = clamp(.5 - axis[0] * offset, .05, .95);
-        const v = clamp(.5 - axis[1] * offset, .05, .95);
-        const tip = point(u, v), inside = point(.5, .5);
-        leaf.shape.start = tip;
-        const node = plus(tip, times(plus(tip, times(inside, -1)), .25));
-        leaf.petiole = [node, between(node, tip, .5), tip];
-      }
-      if (blades.length) {
-        const heights = blades.map(leaf => leaf.shape.start[1]);
-        shoots = growStems(blades, {low:Math.min(...heights), high:Math.max(...heights),
-          rand:seeded(viewer.latest.capture_identity || viewer.latest.file_name || 'plant')});
-      }
-      for (const patch of material.pieces) {
-        for (const u of [0, .5, 1]) for (const v of [0, .5, 1]) {
-          const [x, y, z] = patch.point(u, v);
-          span = Math.max(span, Math.hypot(x, y - midY, z));
-        }
-      }
-    } else countLabel += ' (outlines only)';
     GL.dirty = true;
 
     if (status) status.hidden = true;
@@ -1380,8 +1106,7 @@
       slider.max = String(valid ? Math.max(0, Math.min(days, positiveDays)) : 0);
       slider.disabled = Number(slider.max) < 1;
     }
-    loadPhoto(viewer.latest);
-    if (toggle) toggle.hidden = !tray || !blades.length;
+    if (toggle) toggle.hidden = !tray;
     if (id('count-badge')) {
       id('count-badge').textContent = String(blades.length);
     }
@@ -1413,7 +1138,7 @@
   if (input) input.onchange = async () => {
     if (!input.files[0]) return;
     try {
-      await show(JSON.parse(await input.files[0].text()));
+      show(JSON.parse(await input.files[0].text()));
     } catch (e) {
       error(e.message);
     }
@@ -1427,11 +1152,11 @@
         if (!embedded) {
           throw Error('Choose digital_twin.json to open the saved capture.');
         }
-        await show(JSON.parse(embedded));
+        show(JSON.parse(embedded));
       } else {
         const response = await fetch('digital_twin.json', {cache: 'no-store'});
         if (!response.ok) throw Error('Could not load digital_twin.json.');
-        await show(await response.json());
+        show(await response.json());
       }
     } catch (e) {
       error(e.message);
