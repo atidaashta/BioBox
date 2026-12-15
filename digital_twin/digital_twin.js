@@ -33,133 +33,13 @@
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
 
-  // Digitised from the 914 by 653 canopy crop of the February 8 basil photo.
-  // Each record stores base x/y, tip x/y, half-width, midrib bend and RGB.
-  const basilTraces = [
-    [158,31,85,53,12,3,147,174,95], [142,35,161,10,7,-6,161,186,87], [163,29,123,31,5,3,149,176,82],
-    [161,40,141,17,4,-2,184,203,151], [167,63,131,77,7,3,151,181,85], [161,65,201,70,8,-6,132,159,82],
-    [166,64,196,42,7,0,149,177,103], [164,64,130,65,8,3,143,170,79], [144,115,64,117,10,6,148,184,31],
-    [135,112,105,96,7,3,135,175,16], [142,112,204,97,17,-3,156,197,86], [175,116,219,122,11,-3,139,176,21],
-    [173,117,157,152,15,-3,136,174,86], [186,130,225,145,14,-3,130,171,16], [161,135,66,147,5,0,160,184,117],
-    [139,163,106,189,7,3,138,158,106], [228,160,255,117,7,-6,131,159,54], [246,136,281,153,12,0,145,170,102],
-    [252,122,291,120,8,4,143,177,68], [236,151,280,166,12,0,130,165,56], [230,158,270,186,6,6,154,179,94],
-    [274,152,339,195,10,0,129,165,29], [290,143,356,88,9,-6,110,138,33], [303,111,350,82,8,-3,139,162,111],
-    [310,200,375,166,9,0,141,177,58], [271,182,315,197,7,6,138,168,84], [277,194,302,220,15,3,129,166,51],
-    [248,187,280,211,8,-3,122,158,18], [242,195,206,207,7,-3,145,174,106], [210,178,146,262,11,3,120,155,21],
-    [153,201,121,259,17,3,150,184,110], [166,202,124,216,7,0,143,178,77], [185,218,209,259,9,0,119,152,22],
-    [225,233,161,257,12,3,123,160,36], [174,250,146,326,21,3,143,174,99], [176,254,201,340,27,-3,136,171,102],
-    [151,268,100,284,7,3,117,143,65], [229,255,209,279,7,-6,143,170,77], [246,270,229,227,10,-3,131,160,58],
-    [242,253,260,209,15,-3,135,166,62], [249,249,291,246,7,-4,131,164,58], [256,215,310,311,12,-6,128,163,33],
-    [278,266,306,296,12,3,122,160,58], [282,298,339,326,18,3,134,171,28], [260,290,287,351,19,3,139,173,89],
-    [244,303,201,337,15,3,122,161,34], [230,287,257,345,12,3,131,167,50], [229,292,211,289,9,3,169,190,120],
-    [300,213,337,207,12,3,141,172,81], [311,225,326,240,9,0,173,195,131], [350,186,390,163,6,-3,111,140,53],
-    [385,153,372,216,13,0,118,149,64], [400,157,367,131,15,3,155,192,104], [388,86,436,46,16,-3,145,176,80],
-    [395,44,431,44,7,6,177,202,140], [454,43,385,0,7,6,139,170,72], [448,40,468,15,8,-3,146,175,73],
-    [445,37,457,92,15,-3,167,204,155], [459,39,509,82,8,-4,138,162,85], [407,118,427,88,7,3,132,168,53],
-    [415,118,389,96,5,-3,145,162,87], [403,114,449,150,15,3,121,151,58], [431,133,491,182,14,-3,118,149,41],
-    [428,164,401,208,20,3,155,185,98], [412,194,415,298,13,-3,126,157,37], [414,158,465,216,22,-3,131,168,91],
-    [395,296,348,231,13,2,138,169,98], [390,303,419,262,8,3,90,125,6], [347,338,401,308,11,4,129,162,58],
-    [394,310,428,365,15,-3,119,154,25], [413,320,438,292,12,-3,130,165,64], [455,223,502,191,9,0,128,164,65],
-    [445,217,478,225,8,3,139,175,102], [469,209,488,184,10,-3,146,182,84], [490,212,529,191,12,0,127,159,62],
-    [506,216,467,242,12,3,139,174,76], [507,225,533,228,13,-3,120,158,32], [513,238,557,181,10,6,118,152,22],
-    [545,205,574,189,14,-3,129,166,33], [583,181,540,135,6,6,128,158,57], [575,162,595,146,5,-4,154,186,89],
-    [579,162,631,149,8,0,151,184,80], [572,160,633,185,9,-6,156,192,95], [578,171,556,173,5,2,146,167,107],
-    [574,210,624,190,8,-3,144,171,89], [567,210,547,229,5,3,160,179,98], [454,246,397,278,19,-3,139,168,39],
-    [452,242,524,264,23,3,138,172,49], [474,230,545,280,8,-6,151,179,108], [510,244,538,226,13,3,138,175,50],
-    [532,249,568,292,12,3,140,177,75], [550,284,588,253,13,-3,137,175,51], [563,283,615,277,13,3,136,169,56],
-    [566,291,585,310,12,3,125,156,55], [566,292,514,314,7,3,111,148,27], [545,283,504,342,21,3,122,156,34],
-    [600,263,609,228,10,2,151,177,91], [616,232,649,285,8,-6,120,153,31], [608,240,696,232,8,3,143,175,45],
-    [647,272,678,260,6,6,148,170,81], [663,273,618,326,19,-3,125,154,51], [636,291,583,314,19,0,142,178,70],
-    [675,246,723,186,12,3,113,149,19], [711,164,666,190,9,4,149,181,69], [683,162,729,133,11,-3,118,147,56],
-    [701,142,746,136,10,0,151,176,109], [708,148,738,168,5,-6,172,198,130], [741,164,715,162,4,-6,194,216,150],
-    [736,164,762,183,12,0,159,189,99], [763,111,818,83,7,-6,130,164,40], [773,137,740,130,4,-2,181,194,157],
-    [795,132,850,191,11,-6,138,169,15], [767,170,820,264,12,0,134,169,96], [745,209,763,248,8,-6,150,178,73],
-    [742,219,713,256,10,-3,163,190,128], [734,250,793,245,7,6,131,159,63], [776,248,821,279,12,-3,119,147,51],
-    [746,244,715,269,5,6,154,184,84], [736,288,686,242,12,-6,164,185,117], [720,302,687,374,24,3,147,182,120],
-    [754,288,718,313,13,3,143,175,87], [771,285,724,325,12,-3,103,134,27], [758,304,756,349,15,-3,115,144,44],
-    [801,285,851,257,8,3,132,163,72], [809,289,845,286,8,0,152,183,80], [813,296,845,351,17,-3,125,156,24],
-    [848,313,889,359,14,3,125,156,32], [813,299,791,278,7,-6,154,179,92], [785,327,801,340,5,2,157,179,101],
-    [56,331,31,337,4,4,135,163,96], [50,339,79,309,4,-4,150,176,103], [86,341,123,307,14,-3,96,128,7],
-    [69,343,105,341,8,3,122,151,73], [33,365,2,410,8,3,123,146,43], [98,360,36,397,7,2,127,149,79],
-    [104,351,130,344,11,0,119,147,61], [125,338,151,320,5,3,134,153,92], [145,342,190,334,15,-3,139,171,88],
-    [123,361,193,349,14,3,121,157,39], [127,387,177,353,17,3,112,149,18], [109,401,152,380,13,3,106,142,8],
-    [117,401,46,420,8,4,125,155,50], [113,403,143,432,14,0,98,128,16], [137,411,180,384,12,3,87,121,11],
-    [148,410,174,449,19,-3,63,89,6], [152,432,132,452,12,0,103,131,40], [146,440,165,423,6,0,87,116,28],
-    [74,413,63,480,10,6,108,136,72], [124,449,72,522,14,3,106,134,36], [130,429,112,539,14,6,112,142,83],
-    [166,457,248,519,31,3,93,121,56], [179,366,216,337,13,-3,132,169,74], [230,346,187,374,10,0,138,166,63],
-    [221,363,206,423,14,3,107,139,76], [230,360,270,351,13,-3,143,168,92], [242,367,190,392,7,6,114,146,71],
-    [254,371,276,362,5,0,139,167,60], [244,365,288,405,7,-6,127,151,68], [262,376,230,417,7,6,106,128,50],
-    [263,344,299,476,30,3,117,146,60], [292,407,318,494,22,-3,105,134,41], [267,430,245,468,19,3,96,123,15],
-    [277,438,251,488,22,-3,101,128,30], [321,359,297,321,19,-3,122,158,32], [320,353,345,337,12,-3,131,162,45],
-    [335,347,352,364,5,0,132,172,61], [335,322,355,344,8,-3,145,167,102], [346,343,375,391,22,3,140,175,114],
-    [304,364,350,410,19,3,99,135,4], [310,381,332,369,6,-3,118,146,14], [308,400,333,451,14,-3,125,158,41],
-    [346,403,381,378,9,0,121,151,57], [357,402,335,423,13,-3,94,127,11], [379,391,409,380,9,-3,144,170,91],
-    [383,367,431,358,8,0,116,143,30], [397,376,433,367,12,3,102,135,18], [421,315,453,401,21,-3,125,157,68],
-    [386,400,352,460,10,-3,101,129,26], [418,385,387,485,15,0,94,123,43], [444,391,415,402,10,3,113,145,34],
-    [420,403,443,454,18,0,109,139,53], [463,412,426,475,11,-3,86,117,18], [407,475,459,464,25,-3,131,156,68],
-    [387,480,466,483,18,3,114,140,50], [348,481,317,526,15,3,103,131,24], [343,505,381,494,12,0,98,129,37],
-    [357,527,405,499,15,0,84,110,17], [376,528,406,553,15,0,86,111,35], [355,517,303,553,18,3,110,137,42],
-    [324,547,292,584,20,-3,70,92,25], [301,548,262,570,8,3,74,93,35], [280,535,219,592,15,3,58,83,20],
-    [265,573,238,597,13,-3,63,79,32], [154,574,164,630,8,6,120,129,55], [199,535,162,563,12,0,73,90,30],
-    [405,553,370,590,17,4,53,75,13], [442,500,422,583,15,3,74,96,12], [444,487,447,582,15,-3,91,116,25],
-    [467,562,442,620,18,3,78,103,38], [473,311,500,293,7,6,125,154,47], [458,306,515,337,11,0,131,159,69],
-    [459,326,504,341,7,3,122,157,25], [482,345,447,360,10,3,145,170,90], [489,341,523,355,6,3,108,140,21],
-    [498,354,530,381,18,3,123,160,19], [495,348,459,363,10,-3,117,144,43], [502,350,534,335,8,0,110,142,27],
-    [515,353,559,363,13,0,107,136,23], [526,341,548,319,13,3,133,160,93], [550,322,573,337,13,-3,132,165,96],
-    [547,350,593,371,18,3,122,157,14], [547,328,586,342,6,3,111,147,75], [568,313,614,371,17,-3,118,149,42],
-    [583,348,609,383,13,4,148,177,100], [609,323,627,357,15,-3,122,144,79], [618,341,641,354,7,-3,135,156,90],
-    [637,346,654,368,10,0,91,118,13], [669,343,697,369,7,3,124,151,50], [718,342,746,387,21,3,134,168,76],
-    [791,348,826,365,6,-3,155,179,94], [830,355,865,375,12,0,141,167,81], [867,357,891,374,5,-6,143,170,74],
-    [876,361,913,412,7,-4,135,152,100], [851,373,892,431,21,-3,135,162,108], [807,361,845,408,15,-3,138,172,93],
-    [794,394,856,377,7,-3,139,168,95], [828,397,851,421,6,3,150,180,102], [813,388,897,483,18,-3,124,152,81],
-    [815,414,871,501,11,-3,117,138,59], [819,444,857,507,8,-3,117,138,52], [768,386,802,365,15,-3,126,157,48],
-    [756,392,806,380,8,3,118,153,14], [763,394,788,423,15,3,117,147,10], [780,398,823,410,12,3,117,146,34],
-    [750,401,719,393,5,0,129,158,70], [757,398,711,419,12,-3,112,142,27], [728,410,702,425,13,0,96,128,9],
-    [718,412,664,373,20,3,133,161,52], [663,393,722,404,7,3,124,153,47], [674,387,643,370,15,-3,131,161,49],
-    [648,382,617,390,14,3,121,154,7], [626,382,585,396,12,-3,125,159,11], [597,390,561,412,10,-3,136,162,82],
-    [544,380,538,460,34,0,121,151,89], [552,368,515,397,7,3,96,125,23], [522,385,502,417,9,-3,130,155,82],
-    [490,371,455,390,15,0,100,133,27], [507,419,448,447,13,3,98,128,27], [490,448,449,461,15,-3,88,121,19],
-    [487,465,516,510,23,3,96,126,32], [523,455,483,466,12,3,112,144,16], [534,476,588,448,15,-3,103,130,38],
-    [539,494,579,471,9,3,77,105,12], [548,502,624,493,22,0,95,121,11], [574,519,613,544,17,-3,90,114,22],
-    [553,537,608,549,15,3,80,100,10], [514,498,553,538,15,6,95,118,20], [542,575,580,577,12,0,68,97,20],
-    [543,584,518,618,19,-3,58,83,25], [486,581,521,607,16,3,100,130,66], [457,595,486,601,13,-3,71,93,32],
-    [587,455,622,439,12,3,107,140,49], [595,458,583,484,11,0,90,116,14], [590,449,635,420,15,-3,103,133,8],
-    [616,409,658,439,15,-3,116,146,34], [620,443,663,454,12,3,112,140,37], [656,453,687,438,15,-3,114,142,57],
-    [657,470,691,464,12,0,91,120,32], [658,457,613,514,15,4,93,119,17], [655,478,691,523,21,3,102,131,25],
-    [679,477,708,509,18,-3,86,113,19], [688,466,714,470,8,-3,76,104,18], [673,449,723,430,13,-3,120,150,52],
-    [685,457,750,443,9,-3,114,140,63], [729,448,766,445,12,3,129,158,65], [740,441,787,430,15,0,122,152,56],
-    [780,426,810,435,12,-3,104,128,31], [774,438,811,478,12,3,102,128,52], [758,456,831,481,12,0,94,119,37],
-    [787,479,846,532,21,-3,109,133,53], [754,469,838,549,17,0,111,132,55], [781,510,792,555,8,-3,137,153,70],
-    [734,507,789,519,15,3,106,129,13], [749,525,709,543,12,0,107,131,24], [720,515,675,549,17,3,102,130,25],
-    [717,539,674,575,15,-3,67,87,14], [684,539,639,558,18,-3,79,104,25], [667,521,622,563,15,3,85,106,26],
-    [625,562,589,583,15,-3,63,84,14], [634,560,674,652,20,-3,81,98,42], [782,553,804,620,12,-3,135,141,65],
-    [791,551,827,594,8,-3,118,136,48], [801,536,854,624,19,-3,114,130,55],
-  ];
-
-  function tracedOutlines(record) {
-    const {width_px: w, height_px: h} = record.canopy || {};
-    if (w !== 914 || h !== 653 ||
-        record.capture_identity !== '3a04c26554c376fbd28ce0d372d6af01d797e0663bf71136a0427d417421ef81') return null;
-    const scale = Math.max(w, h);
-    return basilTraces.map(([x, y, tipX, tipY, half, bend, r, g, b]) => {
-      const dx = tipX - x, dy = tipY - y, length = Math.hypot(dx, dy);
-      return {
-        center: [(x + tipX - w) / (2 * scale), (y + tipY - h) / (2 * scale)],
-        axis: [dx / length, dy / length], length: length / scale,
-        traceHalf: half / scale, bend: bend / scale, rgb: [r, g, b]
-      };
-    });
-  }
-
   function makeModel(record) {
     const cam = record.camera || {}, rim = cam.rim || {};
-    const usable = (record.leaves || []).filter(s => s && pair(s.center) && pair(s.axis) &&
+    const rows = (record.leaves || []).filter(s => s && pair(s.center) && pair(s.axis) &&
       Math.hypot(...s.axis) > 0 && Number.isFinite(s.length) && s.length > 0 &&
       Array.isArray(s.profile) && s.profile.length >= 3 && s.profile.every(pair));
 
-    const traced = tracedOutlines(record);
-    const rows = traced || usable;
-    countLabel = traced || record.count_estimated ? 'Estimated visible leaves' : 'Model leaves';
+    countLabel = record.count_estimated ? 'Detected regions' : 'Model leaves';
     if (!rows.length) throw Error('No usable leaf outlines were found in this capture.');
 
     homePitch = clamp(cam.elevation_deg ?? (record.view === 'top' ? 85 : 0), -90, 90) * rad;
@@ -189,24 +69,32 @@
       const len = s.length, axisNorm = Math.hypot(...s.axis);
       const [ax, ay] = s.axis.map(v => v / axisNorm);
       const [px, py] = level(s.center), [dx, dy] = level([ax, ay]);
-      const half = s.traceHalf ?? Math.max(...s.profile.map(([lo, hi]) => hi - lo)) / 2;
+      const half = Math.max(...s.profile.map(([lo, hi]) => hi - lo)) / 2;
       return {
-        len, half, bend: s.bend,
+        len, half, profile: s.profile,
         at: [px - origin[0], origin[1] - py], dir: [dx, -dy],
         rgb: s.rgb?.length === 3 ? s.rgb : [76, 119, 54]
       };
     });
 
-    const grown = buildPlant(record.capture_identity || record.file_name || 'basil', regions, {centerX, halfWidth, cp, sp});
+    const grown = buildPlant(record.capture_identity || record.file_name || 'plant', regions, {centerX, halfWidth, cp, sp});
     blades = grown.blades;
     shoots = grown.shoots;
 
-    const points = blades.flatMap(l => l.ribs.flat()).concat(shoots.flatMap(s => s.pts));
-    const bottom = Math.min(-potHeight, ...points.map(p => p[1]));
-    const top = Math.max(0, ...points.map(p => p[1]));
+    let bottom = -potHeight, top = 0;
+    for (const leaf of blades) for (const rib of leaf.ribs) for (const p of rib) {
+      bottom = Math.min(bottom, p[1]);
+      top = Math.max(top, p[1]);
+    }
+    for (const shoot of shoots) for (const p of shoot.pts) {
+      bottom = Math.min(bottom, p[1]);
+      top = Math.max(top, p[1]);
+    }
     midY = (top + bottom) / 2;
-    span = Math.max(.1, ...points.map(p => Math.hypot(p[0], p[1] - midY, p[2])),
-      Math.hypot(radius * 1.17, midY + potHeight), Math.hypot(radius, midY));
+    span = Math.max(.1, Math.hypot(radius * 1.17, midY + potHeight), Math.hypot(radius, midY));
+    const fit = p => { span = Math.max(span, Math.hypot(p[0], p[1] - midY, p[2])); };
+    for (const leaf of blades) for (const rib of leaf.ribs) rib.forEach(fit);
+    for (const shoot of shoots) shoot.pts.forEach(fit);
   }
 
   // Repeatable random numbers: the same capture always grows the same plant.
@@ -240,26 +128,50 @@
   function buildPlant(seed, regions, frame) {
     const {centerX, halfWidth, cp, sp} = frame;
     const rand = seeded(seed), jitter = k => (rand() - .5) * 2 * k;
-    const halfDepth = halfWidth * .92;
-    const tops = regions.map(l => l.at[1]), low = Math.min(0, ...tops), high = Math.max(...tops);
+    const heights = regions.map(l => l.at[1]);
+    const low = Math.min(0, ...heights), high = Math.max(...heights);
     const fromCamera = ([right, up, front]) => [right, up * cp + front * sp, -up * sp + front * cp];
     const toward = fromCamera([0, 0, 1]), sky = [0, 1, 0];
     const typical = median(regions.map(l => l.len)) || .05;
     const palette = [0, 1, 2].map(k => median(regions.map(l => l.rgb[k])));
+    // Estimate a circular cross-section at each height. A weighted local
+    // span follows narrow shoots and widens in the crowded part of the crown.
+    const band = Math.max(typical, (high - low) * .1, .001);
+    const bands = Math.max(2, Math.ceil((high - low) / band * 4) + 1);
+    const envelope = Array.from({length: bands}, (_, i) => {
+      const y = mix(low, high, i / (bands - 1));
+      let left = Infinity, right = -Infinity;
+      for (const leaf of regions) {
+        const extent = Math.abs(leaf.dir[0]) * leaf.len / 2 + Math.abs(leaf.dir[1]) * leaf.half;
+        // Nearby foliage bounds the slice; distant shoots have diminishing influence.
+        const cost = halfWidth * ((leaf.at[1] - y) / band) ** 2 * .3;
+        left = Math.min(left, leaf.at[0] - extent + cost);
+        right = Math.max(right, leaf.at[0] + extent - cost);
+      }
+      return [left, right];
+    });
+    function depthAt([x, y]) {
+      const row = clamp((y - low) / Math.max(1e-8, high - low), 0, 1) * (bands - 1);
+      const i = Math.min(bands - 2, Math.floor(row));
+      const [left, right] = between(envelope[i], envelope[i + 1], row - i);
+      return Math.sqrt(Math.max(0, x - left) * Math.max(0, right - x));
+    }
 
     const blades = [];
     for (const [i, m] of regions.entries()) {
       const dir = m.dir, at = m.at;
       const faceOn = clamp(m.half / Math.max(1e-6, .23 * m.len), .25, 1);
-      // Depth: deepest in the middle of the canopy, layered front to back.
-      const nx = (at[0] - centerX) / halfWidth, ny = 2 * (at[1] - low) / Math.max(.01, high - low) - 1;
-      const shell = Math.sqrt(Math.max(.05, 1 - nx * nx)) * Math.sqrt(Math.max(.2, 1 - .6 * ny * ny));
+      const halfDepth = Math.max(m.half, depthAt(at));
       const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
-      const front = halfDepth * shell * layer;
-
-      // Leaves lean outwards into depth as they do around a real bush; the
-      // length seen from the capture camera stays as measured.
-      const lean = clamp(1.05 * front / halfDepth + jitter(.35), -1, 1);
+      const sideDepth = layer * halfDepth;
+      // In an overhead image the second image axis already measures ground
+      // spread. Only elevation is missing; keep the estimated crown above soil.
+      const nx = clamp((at[0] - centerX) / halfWidth, -1, 1);
+      const nz = clamp(at[1] / halfWidth, -1, 1);
+      const crown = Math.sqrt(Math.max(.04, 1 - nx * nx - nz * nz));
+      const topHeight = Math.sign(sp) * halfWidth * (.18 + .95 * crown * (.5 + .5 * layer));
+      const front = mix(sideDepth, topHeight, sp * sp);
+      const lean = clamp(layer + jitter(.25), -1.2, 1.2);
       const forward = unit(fromCamera([dir[0], dir[1], lean]));
       const len = m.len * Math.hypot(1, lean);
       const centre = fromCamera([at[0], at[1], front]);
@@ -268,12 +180,16 @@
       const height = clamp((at[1] - low) / Math.max(.01, high - low), 0, 1);
       const leaf = blade(plus(centre, times(forward, -.5 * len)), {
         forward, len, facing, rand, young: .35 * height * height,
-        half: m.bend === undefined ? clamp(m.half, .17 * len, .24 * len) : m.half,
-        trace: m.bend === undefined ? null : {
-          side: fromCamera([dir[1], -dir[0], 0]), toward, bend: m.bend
+        half: m.half,
+        trace: {
+          profile: m.profile, side: fromCamera([dir[1], -dir[0], 0]), toward,
+          // A narrow projected blade can still have width along the sightline.
+          edgeDepth: Math.hypot(m.half * (.35 + .55 * Math.abs(layer)),
+            Math.sqrt(Math.max(0, (.21 * len) ** 2 - m.half ** 2))) *
+            (dot(cross(forward, facing), toward) >= 0 ? 1 : -1)
         }
       });
-      leaf.tint = richer(between(m.rgb, palette, .45), 1.18);
+      leaf.tint = richer(between(m.rgb, palette, .12), 1.18);
       leaf.height = height;
       blades.push(leaf);
     }
@@ -396,7 +312,7 @@
 
     // Hang every leaf on the point of the stem that reached its stalk.
     blades.forEach((leaf, t) => {
-      const at = nodes[reached[t]].p, start = leaf.shape.start;
+      const at = nodes[reached[t]].p, start = leaf.ribs[0][1];
       const gap = Math.sqrt(near(at, start));
       if (gap > 1.25 * leaf.len) return;   // a leaf whose stem is hidden keeps its own stalk
       const bend = plus(between(at, start, .5), [0, .18 * gap, 0]);
@@ -437,15 +353,19 @@
     const centre = plus(s.start, times(s.forward, u * s.len));
     const curvature = plus(times(s.side, across * c - lift * sn),
       times(s.up, spine + across * sn + lift * c + ripple));
-    if (!s.trace) return plus(centre, curvature);
-    // Keep the measured silhouette from the camera and the original blade's curvature in depth.
-    const offset = across + s.trace.bend * Math.sin(pi * u);
-    return plus(centre, plus(times(s.trace.side, offset), times(s.trace.toward, dot(curvature, s.trace.toward))));
+    const trace = s.trace;
+    const pos = u * (trace.profile.length - 1);
+    const j = Math.min(Math.floor(pos), trace.profile.length - 2);
+    const lo = mix(trace.profile[j][0], trace.profile[j + 1][0], pos - j);
+    const hi = mix(trace.profile[j][1], trace.profile[j + 1][1], pos - j);
+    const offset = mix(lo, hi, (k + 1) / 2);
+    const depth = trace.edgeDepth * k * Math.sin(pi * u) + dot(curvature, trace.toward);
+    return plus(centre, plus(times(trace.side, offset), times(trace.toward, depth)));
   }
 
   // One basil leaf starting at `start` along `forward`; its upper side turns
   // towards `facing`.
-  function blade(start, {forward, len, half, facing, rand, young = 0, trace = null}) {
+  function blade(start, {forward, len, half, facing, rand, young = 0, trace}) {
     let up = plus(facing, times(forward, -dot(facing, forward)));
     if (Math.hypot(...up) < 1e-3) up = cross(forward, Math.abs(forward[0]) < .9 ? [1, 0, 0] : [0, 0, 1]);
     up = unit(up);
@@ -463,10 +383,12 @@
       twist: (rand() - .5) * .7,
       wave: rand() * 6
     };
-    const ribs = Array.from({length: 13}, (_, j) => [-1, 0, 1].map(k => leafPoint(shape, j / 12, k)));
-    const node = plus(start, plus(times(forward, -.24 * len), times(up, -.05 * len)));
+    const rows = trace.profile.length;
+    const ribs = Array.from({length: rows}, (_, j) => [-1, 0, 1].map(k => leafPoint(shape, j / (rows - 1), k)));
+    const base = ribs[0][1];
+    const node = plus(base, plus(times(forward, -.24 * len), times(up, -.05 * len)));
     return {
-      ribs, len, shape, petiole: [node, between(node, start, .5), start],
+      ribs, len, shape, petiole: [node, between(node, base, .5), base],
       normals: [unit(plus(up, times(side, shape.fold))), unit(plus(up, times(side, -shape.fold)))]
     };
   }
@@ -739,15 +661,18 @@
 
     // Leaves: the curved, folded blade from leafPoint, darker near the stalk.
     for (const leaf of blades) {
-      const s = leaf.shape, rows = 15, cols = 9, rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
+      const s = leaf.shape, rows = s.trace.profile.length, cols = 9;
+      const rgb = leaf.rgb.map(v => clamp(v / 255, 0, 1));
+      const surface = Array.from({length: rows}, (_, j) => Array.from({length: cols},
+        (_, i) => leafPoint(s, j / (rows - 1), 2 * i / (cols - 1) - 1)));
       grid(rows, cols, (j, i) => {
-        const u = j / (rows - 1), k = i / (cols - 1) * 2 - 1, e = .02;
-        const du = plus(leafPoint(s, Math.min(1, u + e), k), times(leafPoint(s, Math.max(0, u - e), k), -1));
-        const dk = plus(leafPoint(s, u, Math.min(1, k + e)), times(leafPoint(s, u, Math.max(-1, k - e)), -1));
+        const u = j / (rows - 1), k = 2 * i / (cols - 1) - 1;
+        const du = plus(surface[Math.min(j + 1, rows - 1)][i], times(surface[Math.max(0, j - 1)][i], -1));
+        const dk = plus(surface[j][Math.min(i + 1, cols - 1)], times(surface[j][Math.max(0, i - 1)], -1));
         let n = cross(du, dk);
         n = Math.hypot(...n) < 1e-12 ? s.up : unit(n);
         if (dot(n, s.up) < 0) n = times(n, -1);
-        vertex(leafPoint(s, u, k), n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
+        vertex(surface[j][i], n, rgb, [u, k], 0, leaf.ao * (.8 + .2 * Math.min(1, u * 1.6)));
       });
     }
 
