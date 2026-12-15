@@ -5,141 +5,169 @@
   const loader = byId('data-load');
   const input = byId('data-file');
   const status = byId('data-status');
-  const oneDigit = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 1});
-  const fourDigits = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 4});
-  const datefmt = new Intl.DateTimeFormat('de-DE', {
-    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin'
-  });
   const number = Number.isFinite;
+  const format = (value, digits = 1) => new Intl.NumberFormat('en-GB', {
+    maximumFractionDigits: digits
+  }).format(value);
+  const datefmt = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit',
+    minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Berlin', timeZoneName: 'short'
+  });
+  const clamp = value => Math.max(0, Math.min(100, value));
 
   function meter(node, value) {
     const bar = node.firstElementChild;
-    if (!number(value)) {
-      node.setAttribute('aria-hidden', 'true');
-      return;
-    }
-    const percent = Math.max(0, Math.min(100, value));
-    node.setAttribute('role', 'meter');
-    node.setAttribute('aria-valuemin', '0');
-    node.setAttribute('aria-valuemax', '100');
-    node.setAttribute('aria-valuenow', String(percent));
-    node.removeAttribute('aria-hidden');
-    bar.classList.toggle('low', percent < 50);
-    bar.classList.toggle('mid', percent >= 50 && percent < 70);
+    const valid = number(value);
+    const percent = valid ? clamp(value) : 0;
     bar.style.width = percent + '%';
+    bar.classList.toggle('low', valid && percent < 50);
+    bar.classList.toggle('mid', valid && percent >= 50 && percent < 70);
+    if (valid) {
+      node.setAttribute('role', 'meter');
+      node.setAttribute('aria-valuemin', '0');
+      node.setAttribute('aria-valuemax', '100');
+      node.setAttribute('aria-valuenow', String(percent));
+      node.removeAttribute('aria-hidden');
+    } else {
+      node.removeAttribute('role');
+      node.removeAttribute('aria-valuenow');
+      node.setAttribute('aria-hidden', 'true');
+    }
   }
 
   function show(data) {
     if (!data || typeof data.version !== 'string' ||
         (data.latest != null && (!data.latest.health || !data.latest.measurements))) {
-      throw new Error('Bitte die plant_health.json aus der Bildanalyse auswählen.');
+      throw new Error('Please select plant_health.json from the image analysis.');
     }
+    byId('data-version').textContent = 'v' + data.version;
     const row = data.latest;
     if (!row) {
-      status.textContent = 'Zuerst die Bildanalyse ausführen.';
+      byId('dashboard').hidden = true;
+      byId('timestamp').hidden = true;
+      byId('empty').hidden = false;
+      status.textContent = 'Run the image analysis first.';
+      loader.hidden = false;
       return;
     }
     const {health, measurements} = row;
     const score = health.health_score;
-    const reason = key => row.missing?.[key] || 'Für diese Aufnahme nicht verfügbar';
+    const reason = key => row.missing?.[key] || 'Not available for this capture';
 
-    if (row.captured_at && Number.isFinite(Date.parse(row.captured_at))) {
-      const time = byId('capture-time');
+    const time = byId('capture-time');
+    const knownTime = row.captured_at && number(Date.parse(row.captured_at));
+    time.hidden = !knownTime;
+    byId('capture-unknown').hidden = Boolean(knownTime);
+    if (knownTime) {
       time.dateTime = row.captured_at;
       time.textContent = datefmt.format(new Date(row.captured_at));
-      time.hidden = false;
-      byId('capture-unknown').hidden = true;
     }
     byId('timestamp').hidden = false;
 
+    const photo = byId('plant-photo');
+    const fallback = byId('no-photo');
+    byId('photo-name').textContent = row.file_name || 'Unknown file name';
+    byId('photo-size').textContent = '—';
+    photo.hidden = true;
+    fallback.hidden = false;
+    photo.onload = () => {
+      photo.hidden = false;
+      fallback.hidden = true;
+      byId('photo-size').textContent = `${photo.naturalWidth} × ${photo.naturalHeight} px`;
+    };
+    photo.onerror = () => {
+      photo.hidden = true;
+      fallback.hidden = false;
+      byId('photo-size').textContent = '—';
+    };
     if (typeof row.photo === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(row.photo)) {
-      const photo = byId('plant-photo');
-      const fallback = byId('no-photo');
-      photo.addEventListener('load', () => {
-        photo.hidden = false;
-        fallback.hidden = true;
-      }, {once: true});
       photo.src = row.photo;
+      if (photo.complete && photo.naturalWidth) photo.onload();
+    } else {
+      photo.removeAttribute('src');
     }
 
+    const validScore = number(score);
+    const percent = validScore ? clamp(score) : 0;
+    const categoryText = row.category_label || 'No score';
     const category = byId('health-category');
-    category.textContent = row.category_label || 'Kein Score';
-    category.classList.toggle('check', !number(score) || score < 70);
-    if (number(score)) {
-      byId('score').classList.remove('absent');
-      byId('score-value').textContent = oneDigit.format(score);
-      byId('score-unit').hidden = false;
-      const scoreMeter = byId('score-meter');
-      meter(scoreMeter, score);
-      scoreMeter.hidden = false;
+    category.textContent = categoryText;
+    category.classList.toggle('check', !validScore || score < 70);
+    byId('ring-category').textContent = categoryText;
+    byId('score-value').textContent = validScore ? format(score) : '—';
+    byId('score-unit').hidden = !validScore;
+    const note = byId('score-status');
+    note.textContent = row.status_label || (validScore ? '' : 'No score');
+    note.title = validScore ? '' : reason('health_score');
+    note.hidden = !note.textContent;
+    const ring = byId('score-meter');
+    ring.classList.toggle('low', validScore && score < 50);
+    ring.classList.toggle('mid', validScore && score >= 50 && score < 70);
+    ring.classList.toggle('unavailable', !validScore);
+    byId('ring-progress').setAttribute('stroke-dasharray', `${percent} 100`);
+    if (validScore) {
+      ring.setAttribute('role', 'meter');
+      ring.setAttribute('aria-valuemin', '0');
+      ring.setAttribute('aria-valuemax', '100');
+      ring.setAttribute('aria-valuenow', String(percent));
+      ring.setAttribute('aria-valuetext', `${format(score)} out of 100, ${categoryText}`);
     } else {
-      byId('score').setAttribute('aria-label', 'Kein Score');
-      const note = byId('score-status');
-      note.title = reason('health_score');
-      note.textContent = row.status_label || 'Kein Score';
-      note.hidden = false;
+      for (const attr of ['role', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext']) ring.removeAttribute(attr);
     }
 
     for (const part of document.querySelectorAll('[data-part]')) {
       const key = part.dataset.part;
       const value = health[key];
       const label = part.querySelector('strong');
-      if (number(value)) {
-        label.textContent = oneDigit.format(value) + ' / 100';
-      } else {
-        label.title = reason(key);
-        label.setAttribute('aria-label', 'Nicht verfügbar');
-      }
+      label.textContent = number(value) ? format(value) : '—';
+      label.title = number(value) ? '' : reason(key);
+      part.querySelector('small').hidden = !number(value);
       meter(part.querySelector('[data-meter]'), value);
     }
-
     for (const entry of document.querySelectorAll('[data-field]')) {
-      const value = measurements[entry.dataset.field];
-      if (number(value)) {
-        const format = entry.dataset.digits === '4' ? fourDigits : oneDigit;
-        entry.textContent = format.format(value) + (entry.dataset.unit || '');
-      }
+      const key = entry.dataset.field;
+      const value = measurements[key];
+      entry.textContent = number(value) ? format(value, Number(entry.dataset.digits || 1)) : '—';
+      entry.title = number(value) ? '' : reason(key);
+      const unit = entry.parentElement.querySelector('small');
+      if (unit) unit.hidden = !number(value);
     }
-
     const color = measurements.color_hex;
-    if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) {
-      const swatch = byId('color-swatch');
-      swatch.style.backgroundColor = color;
-      swatch.hidden = false;
-      byId('color-hex').textContent = color.toUpperCase();
-    }
+    const validColor = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
+    const swatch = byId('color-swatch');
+    swatch.hidden = !validColor;
+    swatch.style.backgroundColor = validColor ? color : '';
+    byId('color-hex').textContent = validColor ? color.toUpperCase() : '—';
     byId('empty').hidden = true;
     byId('dashboard').hidden = false;
   }
 
   function askForFile(message) {
     status.textContent = message;
+    byId('empty').hidden = false;
     loader.hidden = false;
   }
-
   input.addEventListener('change', async () => {
     const file = input.files[0];
     if (!file) return;
     try {
       show(JSON.parse(await file.text()));
     } catch (error) {
-      askForFile(error instanceof SyntaxError ? 'Die JSON-Datei konnte nicht gelesen werden.' : error.message);
+      askForFile(error instanceof SyntaxError ? 'The JSON file could not be read.' : error.message);
       input.value = '';
     }
   });
-
   if (location.protocol === 'file:') {
-    askForFile('Bitte plant_health.json auswählen.');
+    askForFile('Please select plant_health.json.');
     return;
   }
-
   (async () => {
     try {
       const response = await fetch('plant_health.json', {cache: 'no-store'});
-      if (!response.ok) throw new Error('Keine Daten zur Gesundheit. Zuerst die Bildanalyse ausführen.');
+      if (!response.ok) throw new Error('No health data available. Run the image analysis first.');
       show(await response.json());
     } catch (error) {
-      askForFile(error instanceof SyntaxError ? 'Die JSON-Datei konnte nicht gelesen werden.' : error.message);
+      askForFile(error instanceof SyntaxError ? 'The JSON file could not be read.' : error.message);
     }
   })();
 })();

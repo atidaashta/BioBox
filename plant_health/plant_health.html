@@ -9,12 +9,26 @@
   <script src="plant_health.js" defer></script>
 </head>
 <body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand"><span class="brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-9M12 15C5 15 3 10 3 5c6 0 9 3 9 10ZM12 12c0-6 4-9 9-9 0 6-3 10-9 10"/></svg></span><strong>BioBox</strong></div>
+        <span class="page-name">Plant Health</span>
+      </div>
+      <div class="version"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="1"/><path d="M4 10h16M8 3v4m8-4v4"/></svg> Image analysis <span class="version-divider">/</span> <span id="data-version">—</span></div>
+    </div>
+  </header>
   <main>
     <header class="masthead">
-      <h1>BioBox</h1>
+      <div>
+        <p class="eyebrow">Monitoring / Computer vision</p>
+        <h1>Plant health overview</h1>
+        <p class="intro">Visual health assessment and leaf measurements from the latest analysed image.</p>
+      </div>
       <div class="timestamp" id="timestamp" hidden>
+        <span>Latest capture</span>
         <time id="capture-time" hidden></time>
-        <span id="capture-unknown">Capture time unknown</span>
+        <strong id="capture-unknown">Capture time unknown</strong>
       </div>
     </header>
     <section class="panel block" id="empty">
@@ -27,61 +41,51 @@
     </section>
     <div class="dashboard" id="dashboard" hidden>
       <figure class="panel capture">
+        <div class="capture-heading"><div><h2>Latest capture</h2><p class="subtitle">Original plant photograph</p></div><span class="original-tag">Original</span></div>
         <div class="stage">
           <img id="plant-photo" alt="Latest plant photo" hidden>
           <p id="no-photo" class="muted no-photo">Original photo unavailable</p>
         </div>
+        <figcaption class="photo-caption">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m4 18 5-5 4 4 3-3 5 5"/></svg>
+          <div><p id="photo-name">—</p><p id="photo-size" class="muted">—</p></div>
+        </figcaption>
       </figure>
       <section class="panel hero-info" aria-label="Plant health score">
-        <div class="row-title">
+        <div class="assessment">
+          <p class="eyebrow">Overall assessment</p>
           <h2>Plant health score</h2>
-          <span id="health-category" class="status-pill check">No score</span>
+          <p id="score" class="score"><strong id="score-value">—</strong><span id="score-unit" hidden>/ 100</span></p>
+          <div class="assessment-meta"><span id="health-category" class="status-pill check">No score</span><p id="score-status" class="muted" hidden></p></div>
         </div>
-        <div>
-          <p id="score" class="score absent">
-            <strong id="score-value">—</strong><span id="score-unit" hidden>/ 100</span>
-          </p>
-          <div id="score-meter" class="score-track" data-meter aria-label="Plant health score" hidden><span class="fill"></span></div>
-          <p id="score-status" class="hint" hidden></p>
+        <div class="score-ring" id="score-meter" aria-label="Plant health score">
+          <svg viewBox="0 0 180 180" aria-hidden="true"><circle class="ring-track" cx="90" cy="90" r="82"/><circle id="ring-progress" class="ring-progress" cx="90" cy="90" r="82" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 90 90)"/></svg>
+          <div class="ring-content"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-9M12 15C5 15 3 10 3 5c6 0 9 3 9 10ZM12 12c0-6 4-9 9-9 0 6-3 10-9 10"/></svg><strong id="ring-category">No score</strong><span>Health category</span></div>
         </div>
       </section>
       <section class="panel block parts-panel">
-        <h2>Health subscores</h2>
+        <div><h2>Health subscores</h2><p class="subtitle">Individual colour-based indicators</p></div>
         <ul class="part-list">
-          <li data-part="score_green">
-            <div class="part-label"><span>Colour distribution</span><strong>—</strong></div>
-            <div class="part-track" data-meter aria-label="Colour distribution"><span class="fill"></span></div>
-          </li>
-          <li data-part="score_yellow">
-            <div class="part-label"><span>Yellow and warm tones</span><strong>—</strong></div>
-            <div class="part-track" data-meter aria-label="Yellow and warm tones"><span class="fill"></span></div>
-          </li>
-          <li data-part="score_brown">
-            <div class="part-label"><span>Brown tones</span><strong>—</strong></div>
-            <div class="part-track" data-meter aria-label="Brown tones"><span class="fill"></span></div>
-          </li>
-          <li data-part="score_saturation">
-            <div class="part-label"><span>Colour saturation</span><strong>—</strong></div>
-            <div class="part-track" data-meter aria-label="Colour saturation"><span class="fill"></span></div>
-          </li>
-          <li data-part="score_hue">
-            <div class="part-label"><span>Hue</span><strong>—</strong></div>
-            <div class="part-track" data-meter aria-label="Hue"><span class="fill"></span></div>
-          </li>
+          <li data-part="score_green"><div class="part-label"><span>Colour distribution</span><span class="part-value"><strong>—</strong><small> / 100</small></span></div><div class="part-track" data-meter aria-label="Colour distribution"><span class="fill"></span></div></li>
+          <li data-part="score_yellow"><div class="part-label"><span>Yellow and warm tones</span><span class="part-value"><strong>—</strong><small> / 100</small></span></div><div class="part-track" data-meter aria-label="Yellow and warm tones"><span class="fill"></span></div></li>
+          <li data-part="score_brown"><div class="part-label"><span>Brown tones</span><span class="part-value"><strong>—</strong><small> / 100</small></span></div><div class="part-track" data-meter aria-label="Brown tones"><span class="fill"></span></div></li>
+          <li data-part="score_saturation"><div class="part-label"><span>Colour saturation</span><span class="part-value"><strong>—</strong><small> / 100</small></span></div><div class="part-track" data-meter aria-label="Colour saturation"><span class="fill"></span></div></li>
+          <li data-part="score_hue"><div class="part-label"><span>Hue</span><span class="part-value"><strong>—</strong><small> / 100</small></span></div><div class="part-track" data-meter aria-label="Hue"><span class="fill"></span></div></li>
         </ul>
       </section>
       <section class="panel block traits-panel">
-        <h2>Leaf measurements</h2>
+        <div><h2>Leaf measurements</h2><p class="subtitle">Measured properties of the image</p></div>
         <dl class="stats">
-          <div><dt>Yellow fraction</dt><dd data-field="yellow_fraction_pct" data-unit=" %">—</dd></div>
-          <div><dt>Brown fraction</dt><dd data-field="brown_fraction_pct" data-unit=" %">—</dd></div>
-          <div><dt>Normalised green fraction</dt><dd data-field="greenness_index" data-digits="4">—</dd></div>
-          <div><dt>Mean leaf colour</dt><dd><i id="color-swatch" class="swatch" aria-hidden="true" hidden></i><span id="color-hex">—</span></dd></div>
-          <div><dt>Hue (OpenCV)</dt><dd data-field="mean_hue" data-unit=" / 180">—</dd></div>
-          <div><dt>Saturation</dt><dd data-field="mean_saturation" data-unit=" / 255">—</dd></div>
+          <div><dt>Yellow fraction</dt><dd><strong data-field="yellow_fraction_pct">—</strong><small> %</small></dd></div>
+          <div><dt>Brown fraction</dt><dd><strong data-field="brown_fraction_pct" data-digits="2">—</strong><small> %</small></dd></div>
+          <div><dt>Normalised green fraction</dt><dd><strong data-field="greenness_index" data-digits="4">—</strong></dd></div>
+          <div><dt>Mean leaf colour</dt><dd class="colour-value"><i id="color-swatch" class="swatch" aria-hidden="true" hidden></i><strong id="color-hex">—</strong></dd></div>
+          <div><dt>Hue (OpenCV)</dt><dd><strong data-field="mean_hue">—</strong><small> / 180</small></dd></div>
+          <div><dt>Saturation</dt><dd><strong data-field="mean_saturation">—</strong><small> / 255</small></dd></div>
         </dl>
       </section>
     </div>
+    <footer><span>BioBox · Plant Health</span><span>Data source: plant_health.json</span></footer>
   </main>
   <noscript>JavaScript is required for the health dashboard.</noscript>
 </body>
