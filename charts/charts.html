@@ -8,22 +8,30 @@
   <script src="charts.js" defer></script>
 </head>
 <body>
+  <header class="topbar"><div class="top-inner">
+    <div class="brand"><span class="brand-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 27V12m0 7C7 20 5 12 5 8c7 0 11 4 11 11Zm0-3C16 7 22 5 27 5c0 7-4 12-11 11ZM16 19l-7-7m7 4 7-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><strong>BioBox</strong><span class="page-name">Charts</span></div>
+    <span class="breadcrumb">Image analysis / Historical data</span>
+  </div></header>
   <main>
-    <header><h1>BioBox</h1></header>
-    <div class="toolbar" id="chart-toolbar" hidden>
-      <nav aria-label="Charts">
-        <a href="#leaf-area" data-file="01_leaf_area.png">Leaf area</a>
-        <a href="#leaf-colour" data-file="02_leaf_color.png">Leaf colour</a>
-        <a href="#plant-health" data-file="03_plant_health.png">Plant health</a>
-        <a href="#health-subscores" data-file="04_health_subscores.png">Health subscores</a>
-      </nav>
-      <a class="open" id="chart-open" target="_blank" rel="noopener" hidden>Open PNG</a>
+    <section class="intro"><div><p class="eyebrow">Monitoring / Computer vision</p><h1>Plant analytics</h1><p class="subtitle">Explore growth, colour measurements and relative plant health over time.</p></div><div class="period"><span>Capture period · UTC</span><strong id="period">—</strong></div></section>
+    <section class="panel loading" id="loading"><p id="status" role="status">Loading analysis data …</p><div id="file-picker" hidden><label for="data-file">Select results.json</label> <input id="data-file" type="file" accept=".json,application/json"></div></section>
+    <div id="dashboard" hidden>
+      <section class="metrics" aria-label="Analysis overview">
+        <article class="panel metric"><span>Analysed photos</span><strong id="photo-count">—</strong><small id="usable-count">—</small></article>
+        <article class="panel metric"><span>Visible leaf area</span><strong id="latest-area">—</strong><small id="growth" class="accent">—</small></article>
+        <article class="panel metric"><span>Latest health score</span><strong id="latest-health">—</strong><small>Relative to reference photo</small></article>
+        <article class="panel metric"><span>Latest yellow fraction</span><strong id="latest-yellow">—</strong><small id="latest-brown">—</small></article>
+      </section>
+      <section class="charts" aria-label="Analysis charts">
+        <article class="panel chart"><h2><span>01</span>Visible projected leaf area</h2><p class="description">Growth measured in image pixels, not physical leaf surface area.</p><div class="plot" id="area-chart"></div><footer><span id="area-note">—</span><span class="accent" id="area-change">—</span></footer></article>
+        <article class="panel chart"><h2><span>02</span>Leaf colour</h2><p class="description">Share of the visible leaf area classified by colour.</p><div class="legend"><span><i class="dot yellow"></i>Yellow tones</span><span><i class="dash brown"></i>Brown tones</span></div><div class="plot" id="colour-chart"></div><footer><span>Lighting can affect colour estimates.</span><span id="brown-note">—</span></footer></article>
+        <article class="panel chart"><h2><span>03</span>Plant condition over time</h2><p class="description">Relative health index and score before using history.</p><div class="legend"><span><i class="dot green"></i>Health index</span><span><i class="dash raw"></i>Raw score</span><span><i class="diamond"></i>Reference · no score</span></div><div class="plot scroll-plot" id="health-chart"></div><div class="legend status-legend"><span><i class="dot green"></i>Calculated</span><span><i class="dot amber"></i>Verified regions only</span><span><i class="dot blue"></i>Reference photo</span><span><i class="dot grey"></i>Unavailable</span></div><footer><span id="health-note">—</span></footer></article>
+        <article class="panel chart"><h2><span>04</span>Health subscores</h2><p class="description">Five colour-based indicators for each analysed photo.</p><div class="plot scroll-plot heatmap" id="subscores-chart"></div><footer><span class="scale">Score &nbsp; 0 <i></i> 100</span><span>Grey = no comparison</span></footer></article>
+      </section>
     </div>
-    <figure aria-label="Selected chart">
-      <img id="chart-image" alt="" hidden>
-      <p id="chart-status" class="empty" role="status">Loading charts …</p>
-    </figure>
+    <footer class="page-footer"><span>BioBox · Charts</span><span>Data source: results.json · UTC timestamps</span></footer>
   </main>
-  <noscript>You can open the PNG files directly from the charts folder.</noscript>
+  <div id="tooltip" role="tooltip" hidden></div>
+  <noscript>JavaScript is required to render the charts from results.json.</noscript>
 </body>
 </html>
