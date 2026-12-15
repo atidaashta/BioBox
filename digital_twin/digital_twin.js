@@ -33,6 +33,33 @@
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
 
+  let capturePhoto, captureBasis;
+
+  // Map unscaled world positions back into the camera crop, including its roll.
+  function setCaptureFrame(canopy, origin, cp, sp, cr, sr) {
+    capturePhoto = null;
+    captureBasis = null;
+    if (!canopy?.masked_png || !(canopy.width_px > 0 && canopy.height_px > 0)) return;
+    const w = canopy.width_px, h = canopy.height_px, scale = Math.max(w, h);
+    const basis = {
+      x: [cr, cp * sr, -sp * sr, cr * origin[0] - sr * origin[1]],
+      y: [sr, -cp * cr, sp * cr, sr * origin[0] + cr * origin[1]]
+    };
+    for (const [axis, dimension] of [['x', w], ['y', h]]) {
+      basis[axis] = times(basis[axis], scale / dimension);
+      basis[axis][3] += .5;
+    }
+    captureBasis = basis;
+    if (typeof Image === 'undefined') return;
+    const photo = new Image();
+    photo.onload = () => {
+      if (captureBasis !== basis || photo.naturalWidth !== w || photo.naturalHeight !== h) return;
+      capturePhoto = photo;
+      redraw();
+    };
+    photo.src = 'data:image/png;base64,' + canopy.masked_png;
+  }
+
   function makeModel(record) {
     const cam = record.camera || {}, rim = cam.rim || {};
     const rows = (record.leaves || []).filter(s => s && pair(s.center) && pair(s.axis) &&
@@ -77,6 +104,7 @@
       };
     });
 
+    setCaptureFrame(record.canopy, origin, cp, sp, cr, sr);
     const grown = buildPlant(record.capture_identity || record.file_name || 'plant', regions, {centerX, halfWidth, cp, sp});
     blades = grown.blades;
     shoots = grown.shoots;
@@ -120,11 +148,62 @@
     return s.length ? s[s.length >> 1] : 0;
   };
 
-  // Rebuilds the captured plant as a growing basil. Every measured leaf keeps
-  // its position, direction and length in the photo; only the depth is not in
-  // the photo, so it is spread to give a rounded bush. Stems are grown from the
-  // soil towards the leaf stalks (space colonisation), so they rise, branch and
-  // curve like real shoots and carry each leaf on a short stalk.
+  // Infer a common insertion point only for nearby, opposite-facing outlines.
+  // An image axis has two possible ends. Reversing its profile preserves every
+  // measured edge while putting its stalk on the end closest to the junction.
+  function leafNodes(regions) {
+    const ends = regions.map(m => [-1, 1].map(sign => {
+      const row = sign < 0 ? m.profile[0] : m.profile.at(-1);
+      const offset = (row[0] + row[1]) / 2;
+      return plus(m.at, plus(times(m.dir, .5 * sign * m.len), times([m.dir[1], -m.dir[0]], offset)));
+    }));
+    const matches = [];
+    for (let i = 0; i < regions.length; i++) {
+      const a = regions[i];
+      for (let j = 0; j < i; j++) {
+        const b = regions[j];
+        const alignment = a.dir[0] * b.dir[0] + a.dir[1] * b.dir[1];
+        if (Math.abs(alignment) < .48) continue;
+        const limit = .52 * Math.min(a.len, b.len);
+        if (Math.hypot(a.at[0]-b.at[0], a.at[1]-b.at[1]) > .65*(a.len+b.len)+limit) continue;
+        for (const endA of [0, 1]) {
+          const endB = alignment > 0 ? 1 - endA : endA;
+          const p = ends[i][endA], q = ends[j][endB];
+          const dx = q[0] - p[0], dy = q[1] - p[1];
+          const gap = Math.hypot(dx, dy);
+          if (gap > limit) continue;
+          // Reject tips that pass each other while pointing away from the gap.
+          const signed = endA === 0 ? 1 : -1;
+          if ((dx*a.dir[0] + dy*a.dir[1])*signed > .16 * limit) continue;
+          const score = gap / limit + .35 * (1 - Math.abs(alignment)) +
+            .13 * Math.abs(Math.log(a.len / b.len)) + .07 * (endA + endB);
+          matches.push({i, j, endA, endB, score});
+        }
+      }
+    }
+    const nodes = [], assigned = new Set();
+    function add(indices, bases) {
+      const at = indices.length === 2 ? between(ends[indices[0]][bases[0]], ends[indices[1]][bases[1]], .5)
+        : plus(ends[indices[0]][0], times(regions[indices[0]].dir, -.13 * regions[indices[0]].len));
+      const node = {at, members: indices, layer: 0};
+      indices.forEach((index, k) => {
+        assigned.add(index);
+        const m = regions[index];
+        m.node = node;
+        if (bases[k]) {
+          m.dir = times(m.dir, -1);
+          m.profile = m.profile.slice().reverse().map(([lo, hi]) => [-hi, -lo]);
+        }
+      });
+      nodes.push(node);
+    }
+    for (const m of matches.sort((a,b) => a.score-b.score)) {
+      if (!assigned.has(m.i) && !assigned.has(m.j)) add([m.i,m.j], [m.endA,m.endB]);
+    }
+    regions.forEach((m, i) => { if (!assigned.has(i)) add([i], [0]); });
+    return nodes;
+  }
+
   function buildPlant(seed, regions, frame) {
     const {centerX, halfWidth, cp, sp} = frame;
     const rand = seeded(seed), jitter = k => (rand() - .5) * 2 * k;
@@ -157,27 +236,55 @@
       return Math.sqrt(Math.max(0, x - left) * Math.max(0, right - x));
     }
 
+    const nodes = leafNodes(regions);
+    // Link successive heights to compatible lower nodes. Neighbouring nodes on a
+    // shoot share depth; overlapping shoots can still pass behind each other.
+    nodes.sort((a, b) => a.at[1] - b.at[1] || a.at[0] - b.at[0]);
+    nodes.forEach((node, i) => {
+      const [x, y] = node.at;
+      const prior = 2 * (((i + .5) * .61803398875) % 1) - 1;
+      let parent, best = 1;
+      if (Math.abs(sp) < .8) for (let j = i - 1; j >= 0; j--) {
+        const lower = nodes[j], dy = y - lower.at[1];
+        if (dy > 2.4 * typical) break;
+        if (dy < .28 * typical || lower.children >= 2) continue;
+        const dx = Math.abs(x - lower.at[0]);
+        const cost = dx / (typical * .6 + .25 * dy) +
+          .24 * Math.abs(dy / typical - 1) + .58 * Math.abs(lower.layer - prior);
+        if (cost < best) { best = cost; parent = lower; }
+      }
+      node.layer = parent ? mix(parent.layer, prior, .2) : prior;
+      node.children = 0;
+      if (parent) parent.children++;
+      const nx = clamp((x - centerX) / halfWidth, -1, 1), nz = clamp(y / halfWidth, -1, 1);
+      const crown = Math.sqrt(Math.max(.04, 1 - nx * nx - nz * nz));
+      const overhead = Math.sign(sp) * halfWidth * (.18 + .95 * crown * (.5 + .5 * node.layer));
+      node.depth = mix(node.layer * depthAt(node.at), overhead, sp * sp);
+      node.world = fromCamera([x, y, node.depth]);
+    });
+
+    const aspects = regions.map(m => 2 * m.half / m.len).sort((a,b) => a-b);
+    const bladeAspect = clamp(aspects[Math.floor(aspects.length * .25)], .32, .68);
     const blades = [];
     for (const [i, m] of regions.entries()) {
-      const dir = m.dir, at = m.at;
+      const dir = m.dir, at = m.at, node = m.node, layer = node.layer;
       const faceOn = clamp(m.half / Math.max(1e-6, .23 * m.len), .25, 1);
-      const halfDepth = Math.max(m.half, depthAt(at));
-      const layer = 2 * (((i + .5) * .61803398875) % 1) - 1;
-      const sideDepth = layer * halfDepth;
-      // In an overhead image the second image axis already measures ground
-      // spread. Only elevation is missing; keep the estimated crown above soil.
-      const nx = clamp((at[0] - centerX) / halfWidth, -1, 1);
-      const nz = clamp(at[1] / halfWidth, -1, 1);
-      const crown = Math.sqrt(Math.max(.04, 1 - nx * nx - nz * nz));
-      const topHeight = Math.sign(sp) * halfWidth * (.18 + .95 * crown * (.5 + .5 * layer));
-      const front = mix(sideDepth, topHeight, sp * sp);
-      const lean = clamp(layer + jitter(.25), -1.2, 1.2);
+      const height = clamp((at[1] - low) / Math.max(.01, high - low), 0, 1);
+      // The two blades fan out to different sides of the same stem.
+      const polarity = node.members.length === 1 ? (layer >= 0 ? 1 : -1)
+        : (node.members[0] === i ? 1 : -1);
+      // A wide, short image region can be a blade pointing into the camera.
+      // Estimate missing length from the slimmer outlines in this capture.
+      const elongation = 2 * m.half / (m.len * bladeAspect);
+      const foreshortening = Math.sqrt(Math.max(0, elongation * elongation - 1));
+      const tilt = Math.max(.32 + .55 * (1 - Math.abs(dir[0])), foreshortening);
+      const lean = clamp(.35 * layer + polarity * tilt + jitter(.12), -1.65, 1.65);
+      const front = node.depth + .58 * m.len * lean;
       const forward = unit(fromCamera([dir[0], dir[1], lean]));
       const len = m.len * Math.hypot(1, lean);
       const centre = fromCamera([at[0], at[1], front]);
       const outward = unit([centre[0], 0, centre[2]]);
       const facing = unit(plus(plus(times(toward, .12 + .38 * faceOn), times(sky, .8)), times(outward, .6)));
-      const height = clamp((at[1] - low) / Math.max(.01, high - low), 0, 1);
       const leaf = blade(plus(centre, times(forward, -.5 * len)), {
         forward, len, facing, rand, young: .35 * height * height,
         half: m.half,
@@ -194,7 +301,7 @@
       blades.push(leaf);
     }
 
-    const shoots = growStems(blades, {low, high, rand});
+    const shoots = growStems(blades, nodes, {low, high, rand});
 
     // Colour and soft shading: tips light and fresh, older leaves deeper green,
     // leaves inside the bush darker because less light reaches them.
@@ -226,8 +333,8 @@
   // step towards the leaf stalks closest to them, bending upwards and keeping
   // some of their previous direction. A stalk is reached when a stem passes
   // close by; the leaf is then hung on that point of the stem.
-  function growStems(blades, {low, high, rand}) {
-    const targets = blades.map(l => l.petiole[0]);
+  function growStems(blades, groups, {low, high, rand}) {
+    const targets = groups.map(group => group.world);
     const T = targets.length;
     const step = clamp((high - low) / 48, .006, .02);
     const near = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
@@ -296,7 +403,7 @@
 
     // Pipe model: a stem is as thick as the foliage it carries.
     const load = new Float64Array(nodes.length);
-    reached.forEach(n => { load[n] += 1; });
+    reached.forEach((n, i) => { load[n] += groups[i].members.length; });
     for (let n = nodes.length - 1; n >= 0; n--) if (nodes[n].parent >= 0) load[nodes[n].parent] += load[n];
     const live = n => load[n] > 0;
     for (const node of nodes) node.kids = node.kids.filter(live);
@@ -310,17 +417,26 @@
       nodes.forEach((node, n) => { node.p = moved[n]; });
     }
 
-    // Hang every leaf on the point of the stem that reached its stalk.
-    blades.forEach((leaf, t) => {
-      const at = nodes[reached[t]].p, start = leaf.ribs[0][1];
-      const gap = Math.sqrt(near(at, start));
-      if (gap > 1.25 * leaf.len) return;   // a leaf whose stem is hidden keeps its own stalk
-      const bend = plus(between(at, start, .5), [0, .18 * gap, 0]);
-      leaf.petiole = [at, bend, start];
+    // Carry a common node out to each pair, then give each blade its own
+    // curved petiole. End the stalk at the actual base of the measured outline.
+    const list = [];
+    groups.forEach((group, i) => {
+      const trunk = nodes[reached[i]].p, joint = group.world;
+      const gap = Math.sqrt(near(trunk, joint));
+      if (gap > 1e-6) {
+        const bend = plus(between(trunk, joint, .5), [0, .13 * gap, 0]);
+        list.push({pts: [trunk, bend, joint], radii: [.0016,.0014,.0011], r: .0014});
+      }
+      for (const index of group.members) {
+        const leaf = blades[index], base = leaf.ribs[0][1];
+        const distance = Math.sqrt(near(joint, base));
+        const control = plus(between(joint, base, .5), [0, .32 * distance, 0]);
+        leaf.petiole = [0, .25, .5, .75, 1].map(t =>
+          between(between(joint, control, t), between(control, base, t), t));
+      }
     });
 
     // Chains of nodes become stems; at a fork the heavier branch continues.
-    const list = [];
     const thickness = n => clamp(.001 + .00062 * Math.sqrt(load[n]), .001, .0058);
     const walk = (n, chain) => {
       for (;;) {
@@ -488,9 +604,11 @@
   const VERTEX = `#version 300 es
     in vec3 aPos; in vec3 aNormal; in vec3 aColor; in vec2 aUv; in float aKind; in float aAo;
     uniform mat4 uView, uLight; uniform float uGrowth; uniform vec3 uSun;
+    uniform vec4 uPhotoX, uPhotoY; out vec2 vPhoto;
     out vec3 vPos, vNormal, vColor; out vec2 vUv; out float vKind, vAo; out vec4 vLight;
     void main() {
       vec3 p = aKind < 1.5 ? aPos * uGrowth : aPos;   // the plant grows, the pot does not
+      vPhoto = vec2(dot(uPhotoX, vec4(aPos,1.)), dot(uPhotoY,vec4(aPos,1.)));
       vPos = p; vNormal = aNormal; vColor = aColor; vUv = aUv; vKind = aKind; vAo = aAo;
       // Shift the shadow lookup off the surface, towards the light (leaves are two-sided).
       vec3 n = dot(aNormal, uSun) < 0. ? -aNormal : aNormal;
@@ -502,6 +620,7 @@
     precision highp float; precision highp sampler2DShadow;
     in vec3 vPos, vNormal, vColor; in vec2 vUv; in float vKind, vAo; in vec4 vLight;
     uniform vec3 uSun, uEye; uniform sampler2DShadow uShadow; uniform float uTexel, uRim, uGround;
+    in vec2 vPhoto; uniform sampler2D uPhoto; uniform float uHasPhoto; uniform vec3 uCaptureEye;
     out vec4 outColor;
     const vec2 DISK[12] = vec2[](vec2(-.326,-.406), vec2(-.840,-.074), vec2(-.696,.457), vec2(-.203,.621),
       vec2(.962,-.195), vec2(.473,-.480), vec2(.519,.767), vec2(.185,-.893), vec2(.507,.064),
@@ -596,7 +715,14 @@
         colour = base * (.45 + .8 * max(dot(N, L), 0.) * sh);
       }
       colour = aces(colour * 1.05);
-      outColor = vec4(pow(colour, vec3(1. / 2.2)), 1.);
+      vec3 display = pow(colour, vec3(1. / 2.2));
+      if (vKind < .5 && uHasPhoto > .5) {
+        vec4 photo = texture(uPhoto, vPhoto);
+        float front = clamp(dot(uEye,uCaptureEye), 0., 1.);
+        float weight = (.26 + .69 * front * front) * smoothstep(.55, .97, photo.a);
+        display = mix(display, photo.rgb, weight);
+      }
+      outColor = vec4(display, 1.);
     }`;
 
   const DEPTH_VERTEX = `#version 300 es
@@ -806,6 +932,25 @@
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, GL.depth);
     gl.uniform1i(at('uShadow'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    if (!GL.photoTexture) {
+      GL.photoTexture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, GL.photoTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    } else gl.bindTexture(gl.TEXTURE_2D, GL.photoTexture);
+    if (capturePhoto && GL.photoSource !== capturePhoto) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, capturePhoto);
+      GL.photoSource = capturePhoto;
+    }
+    gl.uniform1i(at('uPhoto'), 1);
+    gl.uniform1f(at('uHasPhoto'), capturePhoto ? 1 : 0);
+    if (capturePhoto) {
+      gl.uniform4fv(at('uPhotoX'), captureBasis.x);
+      gl.uniform4fv(at('uPhotoY'), captureBasis.y);
+      gl.uniform3fv(at('uCaptureEye'), [0, Math.sin(homePitch), Math.cos(homePitch)]);
+    }
     gl.drawElements(gl.TRIANGLES, GL.count, gl.UNSIGNED_INT, 0);
     gl.bindVertexArray(null);
 
@@ -845,6 +990,39 @@
       left, right, width: line,
       ink: color(leaf.rgb, .55 * leaf.ao), vein: color(leaf.rgb, 1.15 * leaf.ao)
     };
+  }
+
+  // Fit each photographed half-blade to its projected base, tip and edge.
+  // Clip before painting so colour never bridges the spaces between leaves.
+  function paintPhoto(leaf, ribs, weight) {
+    if (!capturePhoto || weight < .02) return;
+    const last = ribs.length - 1;
+    if (!leaf.photoRibs) {
+      const uv = p => [captureBasis.x, captureBasis.y].map((row, i) =>
+        (dot(row,p) + row[3]) * (i ? capturePhoto.naturalHeight : capturePhoto.naturalWidth));
+      leaf.photoRibs = leaf.ribs.map(row => row.map(uv));
+    }
+    const source = leaf.photoRibs, mid = last >> 1;
+    for (const side of [0, 2]) {
+      const [a, b, c] = [source[0][1], source[last][1], source[mid][side]];
+      const [p, q, r] = [ribs[0][1], ribs[last][1], ribs[mid][side]];
+      const bx = b[0]-a[0], by = b[1]-a[1], cx = c[0]-a[0], cy = c[1]-a[1];
+      const det = bx*cy-by*cx;
+      if (Math.abs(det) < .01) continue;
+      const dx = q[0]-p[0], dy = q[1]-p[1], ex = r[0]-p[0], ey = r[1]-p[1];
+      const xx = (dx*cy-ex*by)/det, xy = (ex*bx-dx*cx)/det;
+      const yx = (dy*cy-ey*by)/det, yy = (ey*bx-dy*cx)/det;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p[0],p[1]);
+      for (const rib of ribs) ctx.lineTo(rib[side][0],rib[side][1]);
+      for (let j=last;j>=0;j--) ctx.lineTo(ribs[j][1][0],ribs[j][1][1]);
+      ctx.clip();
+      ctx.transform(xx,yx,xy,yy,p[0]-xx*a[0]-xy*a[1],p[1]-yx*a[0]-yy*a[1]);
+      ctx.globalAlpha = weight;
+      ctx.drawImage(capturePhoto,0,0);
+      ctx.restore();
+    }
   }
 
   function paint() {
@@ -950,12 +1128,17 @@
 
     // Each leaf half is lit by a fixed light from the upper left; lit halves get
     // a soft gloss, leaves deep inside the bush are darker.
+    const alignment = Math.max(0, camera.sp * Math.sin(homePitch) + camera.cp * camera.cy * Math.cos(homePitch));
+    const photoWeight = .26 + .69 * alignment ** 2;
     for (const leaf of blades) {
       const ribs = leaf.ribs.map(r => r.map(p => project(p, size)));
       const stalk = leaf.petiole.map(p => project(p, size));
       const look = leafAppearance(leaf, camera.view, line);
       behind(stalk, () => tube(stalk, Math.max(.7, .0022 * scale * size)));
-      add(ribs.map(r => r[1]), () => drawLeaf(ctx, ribs, look));
+      add(ribs.map(r => r[1]), () => {
+        drawLeaf(ctx, ribs, look);
+        paintPhoto(leaf, ribs, photoWeight);
+      });
     }
 
     queue.sort((a, b) => a.z - b.z).forEach(item => item.draw());
