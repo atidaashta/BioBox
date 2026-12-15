@@ -5,37 +5,62 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="biobox-viewer-version" content="0.7.0">
-  <title>BioBox</title>
+  <title>BioBox · Digital Twin</title>
   <link rel="stylesheet" href="digital_twin.css">
   <script src="digital_twin.js" defer></script>
 </head>
 <body>
+  <header class="topbar"><div class="topbar-inner">
+    <div class="brand-group"><div class="brand"><span class="brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-9M12 14C5 15 3 10 3 5c6 0 9 3 9 9ZM12 11c0-6 4-9 9-9 0 6-4 10-9 9ZM7 9l5 5m5-7-5 5"/></svg></span><strong>BioBox</strong></div><span class="page-name">Digital Twin</span></div>
+    <span class="topbar-note">Image analysis / Plant reconstruction</span>
+  </div></header>
   <main>
-    <header>
-      <h1>BioBox</h1>
-      <time id="capture-time" hidden></time>
+    <header class="masthead">
+      <div><p class="eyebrow">Monitoring / Computer vision</p><h1>Digital twin</h1><p class="intro">Explore the reconstructed plant and its estimated growth after the last capture.</p></div>
+      <div class="timestamp"><span>Latest capture · Berlin time</span><time id="capture-time" hidden></time><span id="capture-status" class="capture-status" hidden></span></div>
     </header>
-    <section class="viewer" aria-label="3D view">
-      <div class="stage">
-        <canvas id="plant" tabindex="0" aria-label="Basil plant model. Drag, swipe or use the arrow keys to rotate." hidden></canvas>
-        <div class="leaf-tray" id="leaf-tray" tabindex="0" role="region" aria-label="Leaf count" hidden>
-          <ol id="leaf-list" role="list" aria-label="Individual leaves"></ol>
+    <div id="data-load" class="panel data-load" hidden><label for="data-file">Choose digital_twin.json</label><input id="data-file" type="file" accept=".json,application/json"></div>
+    <div class="dashboard">
+      <section class="panel viewer" aria-label="Plant reconstruction">
+        <div class="panel-heading"><div><h2>Plant reconstruction</h2><p class="subtitle">Interactive model based on the visible leaf contours.</p></div><span id="view-day" class="view-day">Capture day</span></div>
+        <div class="stage">
+          <canvas id="plant" tabindex="0" aria-label="Basil plant model. Drag, swipe or use the arrow keys to rotate." hidden></canvas>
+          <div class="leaf-tray" id="leaf-tray" tabindex="0" role="region" aria-label="Leaf count" hidden><ol id="leaf-list" role="list" aria-label="Individual leaves"></ol></div>
+          <button id="leaves-button" type="button" aria-controls="leaf-tray" aria-pressed="false" hidden><span id="count-text">Count leaves</span><span id="count-badge" class="leaf-count"></span></button>
+          <button id="reset-view" type="button" hidden>Reset view</button>
+          <p id="twin-empty" class="empty" role="status">Loading leaf outlines…</p>
         </div>
-        <button id="leaves-button" type="button" aria-controls="leaf-tray" aria-pressed="false" hidden>
-          <span id="count-text">Count leaves</span>
-          <span id="count-badge" class="leaf-count"></span>
-        </button>
-        <p id="twin-empty" class="empty" role="status">Loading leaf outlines…</p>
-      </div>
-      <div class="controls">
-        <label for="days">Days after capture<output id="day-text" for="days">Capture day</output></label>
-        <input id="days" type="range" min="0" max="14" value="0" disabled>
-      </div>
-    </section>
-    <div id="data-load" class="data-load" hidden>
-      <label for="data-file">Choose digital_twin.json</label>
-      <input id="data-file" type="file" accept=".json,application/json">
+        <div class="viewer-hints"><span>Drag to rotate · Scroll to zoom</span><span>Double-click to reset</span></div>
+        <div class="controls">
+          <label for="days">Days after capture<output id="day-text" for="days">Capture day</output></label>
+          <input id="days" type="range" min="0" max="0" value="0" disabled>
+          <div id="day-marks" class="day-marks" aria-hidden="true"><span>Day 0</span></div>
+        </div>
+      </section>
+      <aside class="details">
+        <section class="panel overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">Plant overview</h2><p class="subtitle">Measurements from the latest analysed image.</p>
+          <div class="metrics">
+            <div class="metric"><span>Visible leaf area</span><p><strong id="metric-area">—</strong> <small>px</small></p><span class="metric-note">Projected image area</span></div>
+            <div class="metric"><span>Plant health score</span><p><strong id="metric-health">—</strong> <small>/ 100</small></p><span class="metric-note">Relative to reference</span></div>
+            <div class="metric"><span>Model leaves</span><p><strong id="metric-leaves">—</strong></p><span class="metric-note">Not a verified count</span></div>
+            <div class="metric"><span>Daily area growth</span><p><strong id="metric-rate" class="growth-value">—</strong></p><span class="metric-note">Historical growth rate</span></div>
+          </div>
+          <div class="source"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 3-3 5 5"/></svg><div><span>Source image</span><strong id="source-image">—</strong></div></div>
+        </section>
+        <section class="panel projection" aria-labelledby="projection-title">
+          <h2 id="projection-title">Growth projection</h2><p class="subtitle">Historical estimate, relative to capture day.</p>
+          <dl class="projection-rows">
+            <div><dt>Selected day</dt><dd id="projection-day">Day 0 · Observed</dd></div>
+            <div><dt>Visible leaf area</dt><dd id="projection-area">—</dd></div>
+            <div><dt>History used</dt><dd id="projection-history">—</dd></div>
+            <div><dt>Projection horizon</dt><dd id="projection-horizon">—</dd></div>
+          </dl>
+          <p class="projection-note">Growth is an estimate, not a biologically validated prediction. Plant depth and physical dimensions are not measured.</p>
+        </section>
+      </aside>
     </div>
+    <footer><span>BioBox · Digital Twin</span><span>Data source: digital_twin.json · Historical image analysis</span></footer>
   </main>
   <noscript>Enable JavaScript to view the digital twin.</noscript>
 </body>

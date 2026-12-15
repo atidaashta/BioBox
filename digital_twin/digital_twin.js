@@ -25,11 +25,10 @@
   reset.id = 'reset-view';
   reset.type = 'button';
   reset.textContent = 'Reset view';
-  reset.style.cssText = 'position:absolute;top:12px;left:12px;z-index:2;padding:8px 10px;border:1px solid #cbd9ce;border-radius:10px;background:#fbfdf9;color:#203328;font:600 13px system-ui;cursor:pointer';
-  stage.append(reset);
+  if (!reset.parentElement) stage.append(reset);
   reset.hidden = true;
 
-  let blades = [], shoots = [], viewer, countLabel;
+  let blades = [], shoots = [], viewer, countLabel, snapshot;
   let homePitch = 0, roll = 0, pitch = 0, yaw = 0;
   let radius, potHeight, potColor, midY, span, drag, zoom = 1, queued = false;
   let size = 1, startSize = 1, goal = 1, started = 0;
@@ -1110,12 +1109,59 @@
     redraw();
   }
 
+  // Dashboard values are derived from the same capture as the existing renderer.
+  const numberFormat = new Intl.NumberFormat('en-GB', {maximumFractionDigits: 2});
+  const pixelFormat = new Intl.NumberFormat('en-GB', {maximumFractionDigits: 0});
+  const format = (value, formatter = numberFormat) => Number.isFinite(value) ? formatter.format(value) : '—';
+  const signedPercent = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + numberFormat.format(value) + '%' : '—';
+  const write = (name, value) => { const el = id(name); if (el) el.textContent = value; };
+
+  function updateOverview() {
+    const state = snapshot?.state || {};
+    const growth = viewer.growth || {};
+    const history = snapshot?.training || {};
+    write('metric-area', format(state.leaf_pixels, pixelFormat));
+    write('metric-health', format(state.health_score));
+    write('metric-leaves', format(blades.length, pixelFormat));
+    write('metric-rate', signedPercent(viewer.rate));
+    write('source-image', viewer.latest.file_name || state.file_name || '—');
+    const points = growth.points ?? history.points;
+    const spanDays = growth.span_days ?? (Number.isFinite(history.span_hours) ? history.span_hours / 24 : null);
+    write('projection-history', Number.isFinite(points) ? format(points) + ' photos' + (Number.isFinite(spanDays) ? ' / ' + format(spanDays) + ' days' : '') : '—');
+    const max = Number(slider?.max || 0);
+    write('projection-horizon', max > 0 ? max + (max === 1 ? ' day' : ' days') : 'Unavailable');
+    const captureStatus = id('capture-status');
+    if (captureStatus) {
+      captureStatus.hidden = typeof state.fresh !== 'boolean';
+      captureStatus.textContent = state.fresh ? 'Fresh capture' : 'Historical capture';
+      captureStatus.classList.toggle('fresh', state.fresh === true);
+    }
+    const marks = id('day-marks');
+    if (marks) {
+      const days = max > 0 ? [...new Set([0, ...[1, 2, 3].map(i => Math.round(i * max / 4)), max])] : [0];
+      marks.replaceChildren(...days.map(day => {
+        const mark = document.createElement('span');
+        mark.textContent = day ? 'Day +' + day : 'Day 0';
+        mark.style.left = (max ? day / max * 100 : 0) + '%';
+        return mark;
+      }));
+    }
+  }
+
+  function updateProjection(day, areaRatio) {
+    write('view-day', day ? 'Day +' + day : 'Capture day');
+    write('projection-day', day ? 'Day +' + day + ' · Estimated' : 'Day 0 · Observed');
+    const pixels = snapshot?.state?.leaf_pixels;
+    write('projection-area', Number.isFinite(pixels) ? pixelFormat.format(pixels * areaRatio) + ' px' : '—');
+  }
+
   function updateDay() {
     const day = slider?.disabled ? 0 : Number(slider?.value || 0);
     const rate = viewer.rate;
     // The pipeline computes the percent change divided by elapsed days.
     const areaRatio = day ? 1 + day * rate / 100 : 1;
     goal = Math.sqrt(areaRatio);
+    updateProjection(day, areaRatio);
     startSize = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? goal : size;
     started = performance.now();
     const text = id('day-text');
@@ -1184,6 +1230,7 @@
   new ResizeObserver(redraw).observe(stage);
 
   function show(data) {
+    snapshot = data;
     viewer = data?.viewer || data;
     if (!ctx || !viewer?.latest) throw Error('No 3D data is available for this capture.');
     makeModel(viewer.latest);
@@ -1216,6 +1263,7 @@
       }
     }
     reset.hidden = false;
+    updateOverview();
     home();
   }
 
